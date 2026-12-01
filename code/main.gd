@@ -31,6 +31,20 @@ var pick_z := 0.0
 var drop_z := 0.0
 var fare := 0
 var marker: MeshInstance3D
+var fuel := 100.0
+var damage := 0.0
+var trip_damage := 0.0
+var ratings: Array = []
+var traffic: Array = []
+var checkpoints: Array = []
+var cp_done := {}
+var msg_t := 0.0
+var fuel_l: Label
+var dmg_l: Label
+var msg_l: Label
+var repair_b: Button
+var broken := false
+const TRAFFIC_MODELS := ["q_taxi", "q_car", "q_car2", "q_sport"]
 const AREAS := ["الزمالك", "وسط البلد", "جاردن سيتي", "مدينة نصر", "المعادي", "مصر الجديدة", "التجمع الخامس", "الدقي", "المهندسين", "6 أكتوبر", "العباسية", "شبرا"]
 
 func _ready() -> void:
@@ -49,6 +63,8 @@ func _ready() -> void:
 	_car()
 	_mk_marker()
 	_ui()
+	_traffic_init()
+	_checkpoints_init()
 	print("ready ", Time.get_ticks_msec())
 	if OS.get_cmdline_user_args().has("shot"):
 		_shot_setup()
@@ -248,6 +264,30 @@ func _ui() -> void:
 	_outline(area_l)
 	_outline(status_l)
 	_outline(hud)
+	fuel_l = Label.new()
+	fuel_l.position = Vector2(30, 66)
+	fuel_l.add_theme_font_size_override("font_size", 24)
+	_outline(fuel_l)
+	cl.add_child(fuel_l)
+	dmg_l = Label.new()
+	dmg_l.position = Vector2(30, 100)
+	dmg_l.add_theme_font_size_override("font_size", 24)
+	_outline(dmg_l)
+	cl.add_child(dmg_l)
+	msg_l = Label.new()
+	msg_l.position = Vector2(300, 190)
+	msg_l.add_theme_font_size_override("font_size", 32)
+	msg_l.add_theme_color_override("font_color", Color(1.0, 0.9, 0.3))
+	_outline(msg_l)
+	cl.add_child(msg_l)
+	repair_b = Button.new()
+	repair_b.text = "ورشة (300)"
+	repair_b.position = Vector2(500, 300)
+	repair_b.size = Vector2(240, 80)
+	repair_b.add_theme_font_size_override("font_size", 30)
+	repair_b.pressed.connect(_repair)
+	repair_b.visible = false
+	cl.add_child(repair_b)
 	panel = PanelContainer.new()
 	panel.position = Vector2(860, 20)
 	panel.custom_minimum_size = Vector2(390, 0)
@@ -335,6 +375,138 @@ func _inp(k: String, v: bool) -> void:
 		"gas": in_gas = v
 		"brake": in_brake = v
 
+func _load_car(n: String) -> Node3D:
+	var ps = load("res://assets/cars/%s.glb" % n)
+	if ps == null:
+		return null
+	var m: Node3D = ps.instantiate()
+	_fix(m)
+	return m
+
+func _traffic_init() -> void:
+	var lanes := [-5.25, -1.75, 1.75, 5.25]
+	for i in 16:
+		var name: String = TRAFFIC_MODELS[i % TRAFFIC_MODELS.size()]
+		var m := _load_car(name)
+		if m == null:
+			continue
+		var root := Node3D.new()
+		var lane: float = lanes[i % 4]
+		var oncoming := lane < 0.0
+		m.rotation_degrees.y = 0.0 if oncoming else 180.0
+		root.add_child(m)
+		root.position = Vector3(lane, 0, 40.0 - float(i) * 38.0)
+		add_child(root)
+		traffic.append({"n": root, "v": rng.randf_range(6.0, 13.0), "on": oncoming, "lane": lane})
+
+func _traffic_step(dt: float) -> void:
+	var cz := car.position.z
+	for t in traffic:
+		var n: Node3D = t["n"]
+		var dir := 1.0 if t["on"] else -1.0
+		n.position.z += dir * t["v"] * dt
+		# recycle
+		if (not t["on"]) and n.position.z > cz + 70.0:
+			n.position.z = cz - rng.randf_range(250.0, 330.0)
+		if (t["on"]) and n.position.z > cz + 70.0:
+			n.position.z = cz - rng.randf_range(250.0, 330.0)
+		# slow down behind slower traffic is skipped; collision with player
+		var dz := absf(n.position.z - cz)
+		var dx := absf(n.position.x - car.position.x)
+		if dz < 4.6 and dx < 2.0 and not broken:
+			var rel: float = absf(speed) + (float(t["v"]) if t["on"] else 0.0)
+			_crash(rel)
+			n.position.z -= 10.0
+			speed = minf(speed, t["v"] * 0.6) if not t["on"] else speed * 0.2
+
+func _crash(rel: float) -> void:
+	var d := clampf(rel * 1.2, 4.0, 40.0)
+	damage += d
+	trip_damage += d
+	_say("حادث! الضرر %d%%" % int(minf(damage, 100.0)))
+	if damage >= 100.0:
+		broken = true
+		speed = 0.0
+		repair_b.visible = true
+		_say("العربية عطلانة. اضغط ورشة")
+
+func _checkpoints_init() -> void:
+	var z := -140.0
+	while z > -LEN + 60:
+		checkpoints.append(z)
+		var pm := _load_car("q_car2")
+		if pm != null:
+			var r := Node3D.new()
+			r.add_child(pm)
+			var bar := MeshInstance3D.new()
+			var bm2 := BoxMesh.new()
+			bm2.size = Vector3(0.9, 0.12, 0.25)
+			bar.mesh = bm2
+			var bmat := StandardMaterial3D.new()
+			bmat.albedo_color = Color(0.1, 0.2, 1.0)
+			bmat.emission_enabled = true
+			bmat.emission = Color(0.2, 0.3, 1.0)
+			bmat.emission_energy_multiplier = 3.0
+			bar.material_override = bmat
+			bar.position = Vector3(0, 1.45, 0)
+			r.add_child(bar)
+			pm.rotation_degrees.y = 180.0
+			r.position = Vector3(6.2, 0, z - 4.0)
+			add_child(r)
+		var cone := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.05
+		cm.bottom_radius = 0.28
+		cm.height = 0.7
+		cone.mesh = cm
+		var mt := StandardMaterial3D.new()
+		mt.albedo_color = Color(1.0, 0.4, 0.05)
+		cone.material_override = mt
+		for k in 3:
+			var c2 := cone.duplicate()
+			c2.position = Vector3(4.2, 0.35, z + 4.0 - k * 2.0)
+			add_child(c2)
+		z -= 260.0
+
+func _checkpoint_step() -> void:
+	var cz := car.position.z
+	for z in checkpoints:
+		if cp_done.has(z):
+			continue
+		if cz < z:
+			cp_done[z] = true
+			if absf(speed) > 17.0:
+				var f := 150
+				wallet -= f
+				_say("نقطة شرطة! مخالفة سرعة -%d جنيه" % f)
+			else:
+				_say("عدّيت نقطة الشرطة بسلام")
+
+func _say(t: String) -> void:
+	msg_l.text = t
+	msg_t = 3.5
+
+func _repair() -> void:
+	if not broken:
+		return
+	var cost := 300
+	wallet -= cost
+	damage = 0.0
+	broken = false
+	repair_b.visible = false
+	_say("اتصلحت العربية -%d جنيه" % cost)
+
+func _stations(cz: float) -> void:
+	# fuel station every 800 m: stop within 20 m at slow speed to refuel
+	var k := roundf((80.0 - cz) / 800.0)
+	var sz := 80.0 - k * 800.0 - 400.0
+	if k >= 0 and absf(cz - sz) < 20.0 and absf(speed) < 3.0 and fuel < 95.0:
+		var liters := 95.0 - fuel
+		var cost := int(liters * 0.35)
+		fuel = 100.0
+		wallet -= cost
+		_say("تموين بنزين -%d جنيه" % cost)
+
 func _area(z: float) -> String:
 	var i := int(maxf(0.0, 80.0 - z) / 110.0) % AREAS.size()
 	return AREAS[i]
@@ -411,7 +583,12 @@ func _decline() -> void:
 func _trip(dt: float) -> void:
 	var cz := car.position.z
 	area_l.text = _area(cz)
-	wallet_l.text = "المحفظة: %d جنيه · رحلات: %d" % [wallet, trips_done]
+	var avg := 0.0
+	for r in ratings:
+		avg += r
+	if ratings.size() > 0:
+		avg /= ratings.size()
+	wallet_l.text = "المحفظة: %d جنيه · رحلات: %d · ★ %.1f" % [wallet, trips_done, avg]
 	match state:
 		"wait":
 			status_l.text = "بنستنى طلب جديد..."
@@ -431,8 +608,15 @@ func _trip(dt: float) -> void:
 			var d2 := absf(cz - drop_z)
 			status_l.text = "وصّل الراكب: %d م" % int(d2)
 			if d2 < 9.0 and absf(speed) < 9.0:
-				wallet += fare
+				var rt := clampi(5 - int(trip_damage / 12.0), 1, 5)
+				var tip := 0
+				if rt >= 4 and rng.randf() < 0.5:
+					tip = int(fare * 0.1)
+				ratings.append(rt)
+				trip_damage = 0.0
+				wallet += fare + tip
 				trips_done += 1
+				_say("تقييم %d ★  +%d بقشيش" % [rt, tip])
 				marker.visible = false
 				status_l.text = "وصلنا ✓ +%d جنيه" % fare
 				state = "wait"
@@ -458,6 +642,8 @@ func _physics_process(dt: float) -> void:
 	else:
 		speed = move_toward(speed, 0.0, 6.0 * dt)
 	speed = clampf(speed, -6.0, 38.0)
+	if broken or fuel <= 0.0:
+		speed = move_toward(speed, 0.0, 20.0 * dt)
 	var target := (1.0 if l else 0.0) - (1.0 if r else 0.0)
 	steer = lerpf(steer, target, 6.0 * dt)
 	yaw += steer * dt * 0.9 * clampf(absf(speed) / 8.0, 0.0, 1.0) * signf(speed)
@@ -470,6 +656,17 @@ func _physics_process(dt: float) -> void:
 	cam.look_at(car.position + fwd * 6.0 + Vector3(0, 1.0, 0))
 	hud.text = "%d" % int(absf(speed) * 3.6)
 	_trip(dt)
+	_traffic_step(dt)
+	_checkpoint_step()
+	_stations(car.position.z)
+	fuel = maxf(0.0, fuel - absf(speed) * dt * 0.012)
+	fuel_l.text = "بنزين %d%%" % int(fuel)
+	dmg_l.text = "ضرر %d%%" % int(minf(damage, 100.0))
+	if fuel <= 0.0 and not broken:
+		_say("البنزين خلص!")
+	msg_t -= dt
+	if msg_t <= 0.0 and state != "wait" and msg_l.text != "":
+		msg_l.text = ""
 	if car.position.z < -LEN + 40 and state == "wait":
 		car.position.z = 80
 
