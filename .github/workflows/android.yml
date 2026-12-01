@@ -1,0 +1,71 @@
+name: Build Android APK
+on:
+  push:
+    paths: ['build.trigger']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        variant: [strong, safe]
+    env:
+      GODOT_VERSION: "4.3"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project
+        run: |
+          mkdir game; cat parts/p*.b64 | base64 -d > slim.zip; unzip -qo slim.zip -d game
+          cp -r game/. . 
+          if [ "${{ matrix.variant }}" = strong ]; then
+            sed -i 's/rendering_method="gl_compatibility"/rendering_method="forward_plus"/; s/rendering_method.mobile="gl_compatibility"/rendering_method.mobile="forward_plus"/; s/GL Compatibility/Forward Plus/' project.godot
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34" "cmake;3.10.2.4988404" "ndk;23.2.8568313"
+      - name: Install Godot and templates
+        run: |
+          curl -sL -o godot.zip https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
+          unzip -q godot.zip && mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 /usr/local/bin/godot && chmod +x /usr/local/bin/godot
+          curl -sL -o tpl.tpz https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          unzip -q tpl.tpz -d tpl && cp tpl/templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+      - name: Debug keystore and editor settings
+        run: |
+          keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          mkdir -p ~/.config/godot
+          cat > ~/.config/godot/editor_settings-4.tres <<EOS
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/debug_keystore = "$PWD/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOS
+          sed -i 's/^          //' ~/.config/godot/editor_settings-4.tres
+      - name: Import and export
+        run: |
+          godot --headless --import || true
+          mkdir -p build
+          godot --headless --export-debug "Android" build/cairo-captain-${{ matrix.variant }}.apk
+          ls -la build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cairo-captain-${{ matrix.variant }}
+          path: build/cairo-captain-${{ matrix.variant }}.apk
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Cairo Captain (latest build)
+          files: build/cairo-captain-${{ matrix.variant }}.apk
