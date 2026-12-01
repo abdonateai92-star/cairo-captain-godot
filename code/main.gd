@@ -1,0 +1,429 @@
+extends Node3D
+
+const ROAD_W := 14.0
+const SW_W := 3.0
+var LEN := 700.0
+
+var car: Node3D
+var cam: Camera3D
+var speed := 0.0
+var yaw := 0.0
+var steer := 0.0
+var in_left := false
+var in_right := false
+var in_gas := false
+var in_brake := false
+var rng := RandomNumberGenerator.new()
+var hud: Label
+var wallet_l: Label
+var area_l: Label
+var status_l: Label
+var req_l: Label
+var panel: PanelContainer
+var wallet := 0
+var trips_done := 0
+var state := "wait"   # wait, offer, pickup, drop
+var wait_t := 2.0
+var pick_z := 0.0
+var drop_z := 0.0
+var fare := 0
+var marker: MeshInstance3D
+const AREAS := ["الزمالك", "وسط البلد", "جاردن سيتي", "مدينة نصر", "المعادي", "مصر الجديدة", "التجمع الخامس", "الدقي", "المهندسين", "6 أكتوبر", "العباسية", "شبرا"]
+
+func _ready() -> void:
+	RenderingServer.directional_shadow_atlas_set_size(8192, true)
+	get_viewport().msaa_3d = Viewport.MSAA_4X
+	get_viewport().scaling_3d_scale = 1.0
+	if OS.get_cmdline_user_args().has("shot"):
+		LEN = 160.0
+		RenderingServer.directional_shadow_atlas_set_size(1024, true)
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+	print("t0 ", Time.get_ticks_msec())
+	rng.seed = 7
+	_env()
+	_ground()
+	_buildings()
+	_car()
+	_mk_marker()
+	_ui()
+	print("ready ", Time.get_ticks_msec())
+	if OS.get_cmdline_user_args().has("shot"):
+		_shot_setup()
+
+func _env() -> void:
+	var we := WorldEnvironment.new()
+	var e := Environment.new()
+	var sky := Sky.new()
+	var sm := ProceduralSkyMaterial.new()
+	sm.sky_top_color = Color(0.16, 0.38, 0.8)
+	sm.sky_horizon_color = Color(0.72, 0.84, 0.95)
+	sm.ground_horizon_color = Color(0.72, 0.8, 0.88)
+	sm.ground_bottom_color = Color(0.35, 0.35, 0.36)
+	sm.sun_angle_max = 25.0
+	sky.sky_material = sm
+	e.background_mode = Environment.BG_SKY
+	e.sky = sky
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	e.ambient_light_color = Color(0.82, 0.84, 0.88)
+	e.ambient_light_energy = 0.55
+	e.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	e.tonemap_exposure = 1.0
+	e.glow_enabled = true
+	e.glow_intensity = 0.5
+	e.glow_bloom = 0.05
+	e.fog_enabled = true
+	e.fog_light_color = Color(0.74, 0.82, 0.92)
+	e.fog_density = 0.0016
+	e.ssao_enabled = true
+	e.ssao_radius = 2.0
+	e.ssao_intensity = 2.5
+	e.ssil_enabled = false
+	e.ssr_enabled = true
+	e.ssr_max_steps = 48
+	e.adjustment_enabled = true
+	e.adjustment_saturation = 1.2
+	e.adjustment_contrast = 1.1
+	we.environment = e
+	add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-48, 62, 0)
+	sun.light_energy = 1.7
+	sun.light_color = Color(1.0, 0.95, 0.85)
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 180.0
+	sun.shadow_bias = 0.04
+	sun.shadow_normal_bias = 1.0
+	add_child(sun)
+
+var _mc := {}
+func _fix(n: Node) -> void:
+	if OS.get_cmdline_user_args().has("nofix"):
+		return
+	if n is MeshInstance3D:
+		var mi := n as MeshInstance3D
+		for i in mi.mesh.get_surface_count():
+			var m := mi.mesh.surface_get_material(i)
+			if m is StandardMaterial3D:
+				var d: StandardMaterial3D
+				if _mc.has(m):
+					d = _mc[m]
+				else:
+					d = (m as StandardMaterial3D).duplicate() as StandardMaterial3D
+					d.vertex_color_use_as_albedo = false
+					d.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+					_mc[m] = d
+				mi.set_surface_override_material(i, d)
+	for c in n.get_children():
+		_fix(c)
+
+func _tex(p: String) -> Texture2D:
+	return load(p) as Texture2D
+
+func _plane(w: float, l: float, pos: Vector3, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(w, l)
+	mi.mesh = pm
+	mi.material_override = mat
+	mi.position = pos
+	add_child(mi)
+
+func _ground() -> void:
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = _tex("res://assets/tex/asphalt_02_diff.jpg")
+	m.normal_enabled = true
+	m.normal_texture = _tex("res://assets/tex/asphalt_02_nor_gl.jpg")
+	m.roughness_texture = _tex("res://assets/tex/asphalt_02_rough.jpg")
+	m.uv1_scale = Vector3(ROAD_W / 4.0, LEN / 4.0, 1)
+	m.albedo_color = Color(0.8, 0.8, 0.82)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_plane(ROAD_W, LEN + 200, Vector3(0, 0, -LEN * 0.5 + 100), m)
+	# lane markings
+	var mk := StandardMaterial3D.new()
+	mk.albedo_color = Color(0.95, 0.95, 0.9)
+	mk.roughness = 0.7
+	var y := StandardMaterial3D.new()
+	y.albedo_color = Color(0.95, 0.75, 0.1)
+	y.roughness = 0.7
+	_plane(0.18, LEN + 200, Vector3(-0.2, 0.012, -LEN * 0.5 + 100), y)
+	_plane(0.18, LEN + 200, Vector3(0.2, 0.012, -LEN * 0.5 + 100), y)
+	var z := 90.0
+	while z > -LEN:
+		for sx in [-3.5, 3.5]:
+			_plane(0.15, 3.0, Vector3(sx, 0.012, z), mk)
+		z -= 6.0
+	for sx in [-ROAD_W / 2 + 0.3, ROAD_W / 2 - 0.3]:
+		_plane(0.15, LEN + 200, Vector3(sx, 0.012, -LEN * 0.5 + 100), mk)
+	# sidewalks from kit
+	var sw: PackedScene = load("res://assets/kit/Sidewalk_Straight_3m.gltf")
+	var zz := 100.0
+	while zz > -LEN:
+		for s in [-1, 1]:
+			var n: Node3D = sw.instantiate()
+			n.position = Vector3(s * (ROAD_W / 2 + 1.5), 0.0, zz)
+			n.rotation_degrees.y = 90 if s > 0 else -90
+			_fix(n)
+			add_child(n)
+		zz -= 3.0
+	# earth behind
+	var dm := StandardMaterial3D.new()
+	dm.albedo_color = Color(0.45, 0.42, 0.38)
+	_plane(400, LEN + 400, Vector3(0, -0.2, -LEN * 0.5), dm)
+
+func _buildings() -> void:
+	var names := ["Building_Large_2", "Building_Medium_2_001", "Building_Small_1"]
+	var ps: Array = []
+	for n in names:
+		ps.append(load("res://assets/kit/%s.gltf" % n))
+	var widths := [20.6, 15.0, 12.5]
+	for side in [-1, 1]:
+		var z := 90.0
+		while z > -LEN:
+			var i := rng.randi() % 3
+			var b: Node3D = ps[i].instantiate()
+			var w: float = widths[i]
+			var cz := z - w * 0.5
+			b.position = Vector3(side * (ROAD_W / 2 + SW_W), 0, cz)
+			# facade faces +z in the model, depth toward -z
+			b.rotation_degrees.y = 90 if side < 0 else -90
+			_fix(b)
+			add_child(b)
+			z -= w + 0.2
+
+func _paint(n: Node) -> void:
+	if n is MeshInstance3D:
+		var mi := n as MeshInstance3D
+		for i in mi.mesh.get_surface_count():
+			var m := mi.get_surface_override_material(i)
+			if m is StandardMaterial3D:
+				print("MAT ", m.resource_name, " ", (m as StandardMaterial3D).albedo_color)
+				if m.resource_name.findn("white") >= 0 or (m as StandardMaterial3D).albedo_color.is_equal_approx(Color(1,1,1,1)):
+					(m as StandardMaterial3D).albedo_color = Color(0.05, 0.12, 0.35)
+					(m as StandardMaterial3D).metallic = 0.7
+					(m as StandardMaterial3D).roughness = 0.25
+	for c in n.get_children():
+		_paint(c)
+
+func _car() -> void:
+	car = Node3D.new()
+	add_child(car)
+	var ps: PackedScene = load("res://assets/cars/q_suv.glb")
+	var m: Node3D = ps.instantiate()
+	m.rotation_degrees.y = 180
+	_fix(m)
+	_paint(m)
+	car.add_child(m)
+	car.position = Vector3(3.5, 0, 80)
+	cam = Camera3D.new()
+	cam.fov = 62
+	cam.far = 600
+	add_child(cam)
+	cam.current = true
+
+func _ui() -> void:
+	var cl := CanvasLayer.new()
+	add_child(cl)
+	hud = Label.new()
+	hud.position = Vector2(560, 20)
+	hud.add_theme_font_size_override("font_size", 40)
+	cl.add_child(hud)
+	wallet_l = Label.new()
+	wallet_l.position = Vector2(30, 20)
+	wallet_l.add_theme_font_size_override("font_size", 30)
+	cl.add_child(wallet_l)
+	area_l = Label.new()
+	area_l.position = Vector2(480, 80)
+	area_l.add_theme_font_size_override("font_size", 28)
+	cl.add_child(area_l)
+	status_l = Label.new()
+	status_l.position = Vector2(380, 130)
+	status_l.add_theme_font_size_override("font_size", 26)
+	cl.add_child(status_l)
+	_outline(wallet_l)
+	_outline(area_l)
+	_outline(status_l)
+	_outline(hud)
+	panel = PanelContainer.new()
+	panel.position = Vector2(880, 20)
+	panel.custom_minimum_size = Vector2(370, 0)
+	var vb := VBoxContainer.new()
+	panel.add_child(vb)
+	req_l = Label.new()
+	req_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	req_l.custom_minimum_size = Vector2(350, 0)
+	req_l.add_theme_font_size_override("font_size", 24)
+	vb.add_child(req_l)
+	var hb := HBoxContainer.new()
+	vb.add_child(hb)
+	var ba := Button.new()
+	ba.text = "قبول"
+	ba.add_theme_font_size_override("font_size", 28)
+	ba.custom_minimum_size = Vector2(170, 60)
+	ba.pressed.connect(_accept)
+	hb.add_child(ba)
+	var br := Button.new()
+	br.text = "رفض"
+	br.add_theme_font_size_override("font_size", 28)
+	br.custom_minimum_size = Vector2(170, 60)
+	br.pressed.connect(_decline)
+	hb.add_child(br)
+	cl.add_child(panel)
+	panel.visible = false
+	_btn(cl, "◀", Vector2(30, 560), "left")
+	_btn(cl, "▶", Vector2(190, 560), "right")
+	_btn(cl, "⬆", Vector2(1090, 560), "gas")
+	_btn(cl, "■", Vector2(930, 560), "brake")
+
+func _outline(l: Label) -> void:
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 1))
+	l.add_theme_constant_override("outline_size", 8)
+
+func _btn(cl: CanvasLayer, t: String, p: Vector2, k: String) -> void:
+	var b := Button.new()
+	b.text = t
+	b.position = p
+	b.size = Vector2(140, 130)
+	b.add_theme_font_size_override("font_size", 56)
+	b.button_down.connect(func(): _inp(k, true))
+	b.button_up.connect(func(): _inp(k, false))
+	cl.add_child(b)
+
+func _inp(k: String, v: bool) -> void:
+	match k:
+		"left": in_left = v
+		"right": in_right = v
+		"gas": in_gas = v
+		"brake": in_brake = v
+
+func _area(z: float) -> String:
+	var i := int(maxf(0.0, 80.0 - z) / 110.0) % AREAS.size()
+	return AREAS[i]
+
+func _mk_marker() -> void:
+	marker = MeshInstance3D.new()
+	var c := CylinderMesh.new()
+	c.top_radius = 1.4
+	c.bottom_radius = 1.4
+	c.height = 14.0
+	marker.mesh = c
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.1, 1.0, 0.4, 0.35)
+	m.emission_enabled = true
+	m.emission = Color(0.1, 1.0, 0.4)
+	m.emission_energy_multiplier = 1.5
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	marker.material_override = m
+	marker.visible = false
+	add_child(marker)
+
+func _offer() -> void:
+	var cz := car.position.z
+	pick_z = cz - rng.randf_range(60.0, 180.0)
+	drop_z = pick_z - rng.randf_range(150.0, 380.0)
+	if drop_z < -LEN + 30:
+		pick_z = 20.0
+		drop_z = -250.0
+		car.position.z = 70.0
+	var d := pick_z - drop_z
+	fare = int(25.0 + d * 0.45)
+	req_l.text = "طلب جديد\nمن %s\nإلى %s\n%d جنيه · %d م" % [_area(pick_z), _area(drop_z), fare, int(d)]
+	panel.visible = true
+	state = "offer"
+
+func _accept() -> void:
+	if state != "offer":
+		return
+	panel.visible = false
+	state = "pickup"
+	marker.visible = true
+	(marker.material_override as StandardMaterial3D).emission = Color(0.1, 1.0, 0.4)
+	marker.position = Vector3(3.5, 7.0, pick_z)
+
+func _decline() -> void:
+	if state != "offer":
+		return
+	panel.visible = false
+	state = "wait"
+	wait_t = 2.0
+
+func _trip(dt: float) -> void:
+	var cz := car.position.z
+	area_l.text = _area(cz)
+	wallet_l.text = "المحفظة: %d جنيه · رحلات: %d" % [wallet, trips_done]
+	match state:
+		"wait":
+			status_l.text = "بنستنى طلب جديد..."
+			wait_t -= dt
+			if wait_t <= 0.0:
+				_offer()
+		"offer":
+			status_l.text = "طلب جديد"
+		"pickup":
+			var d := absf(cz - pick_z)
+			status_l.text = "روح للراكب: %d م" % int(d)
+			if d < 9.0 and absf(speed) < 9.0:
+				state = "drop"
+				marker.position.z = drop_z
+				(marker.material_override as StandardMaterial3D).emission = Color(0.2, 0.6, 1.0)
+		"drop":
+			var d2 := absf(cz - drop_z)
+			status_l.text = "وصّل الراكب: %d م" % int(d2)
+			if d2 < 9.0 and absf(speed) < 9.0:
+				wallet += fare
+				trips_done += 1
+				marker.visible = false
+				status_l.text = "وصلنا ✓ +%d جنيه" % fare
+				state = "wait"
+				wait_t = 3.0
+
+func _shot_setup() -> void:
+	pass
+
+func _physics_process(dt: float) -> void:
+	var l := in_left or Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
+	var r := in_right or Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
+	var g := in_gas or Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)
+	var b := in_brake or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)
+	if g:
+		speed += 14.0 * dt if speed >= 0.0 else 30.0 * dt
+	elif b:
+		if speed > 0.3:
+			speed -= 28.0 * dt
+		elif speed < -0.3:
+			speed += 28.0 * dt
+		else:
+			speed = speed - 8.0 * dt
+	else:
+		speed = move_toward(speed, 0.0, 6.0 * dt)
+	speed = clampf(speed, -6.0, 38.0)
+	var target := (1.0 if l else 0.0) - (1.0 if r else 0.0)
+	steer = lerpf(steer, target, 6.0 * dt)
+	yaw += steer * dt * 0.9 * clampf(absf(speed) / 8.0, 0.0, 1.0) * signf(speed)
+	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
+	car.position += fwd * speed * dt
+	car.position.x = clampf(car.position.x, -ROAD_W / 2 + 1.2, ROAD_W / 2 - 1.2)
+	car.rotation.y = yaw
+	var cp := car.position - fwd * 7.5 + Vector3(0, 2.8, 0)
+	cam.position = cam.position.lerp(cp, 1.0 - exp(-8.0 * dt))
+	cam.look_at(car.position + fwd * 6.0 + Vector3(0, 1.0, 0))
+	hud.text = "%d" % int(absf(speed) * 3.6)
+	_trip(dt)
+	if car.position.z < -LEN + 40 and state == "wait":
+		car.position.z = 80
+
+var _fr := 0
+func _process(_d: float) -> void:
+	if OS.get_cmdline_user_args().has("shot"):
+		_fr += 1
+		if _fr == 4 and state == "wait":
+			_offer()
+		if _fr == 2:
+			in_gas = true
+		if _fr == 6:
+			var img := get_viewport().get_texture().get_image()
+			img.save_png("/tmp/gshot.png")
+			get_tree().quit()
