@@ -19,6 +19,9 @@ var wallet_l: Label
 var area_l: Label
 var status_l: Label
 var req_l: Label
+var offer_l: Label
+var base_fare := 0
+var offer := 0
 var panel: PanelContainer
 var wallet := 0
 var trips_done := 0
@@ -246,27 +249,62 @@ func _ui() -> void:
 	_outline(status_l)
 	_outline(hud)
 	panel = PanelContainer.new()
-	panel.position = Vector2(880, 20)
-	panel.custom_minimum_size = Vector2(370, 0)
+	panel.position = Vector2(860, 20)
+	panel.custom_minimum_size = Vector2(390, 0)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.07, 0.1, 0.96)
+	sb.border_color = Color(0.25, 0.27, 0.32)
+	sb.set_border_width_all(6)
+	sb.set_corner_radius_all(34)
+	sb.content_margin_left = 18
+	sb.content_margin_right = 18
+	sb.content_margin_top = 22
+	sb.content_margin_bottom = 18
+	panel.add_theme_stylebox_override("panel", sb)
 	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
 	panel.add_child(vb)
 	req_l = Label.new()
 	req_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	req_l.custom_minimum_size = Vector2(350, 0)
+	req_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	req_l.add_theme_font_size_override("font_size", 24)
 	vb.add_child(req_l)
+	var pr := HBoxContainer.new()
+	pr.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_child(pr)
+	var bm := Button.new()
+	bm.text = "−"
+	bm.custom_minimum_size = Vector2(80, 64)
+	bm.add_theme_font_size_override("font_size", 40)
+	bm.pressed.connect(func(): _bump(-10))
+	pr.add_child(bm)
+	offer_l = Label.new()
+	offer_l.custom_minimum_size = Vector2(170, 0)
+	offer_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	offer_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	offer_l.add_theme_font_size_override("font_size", 38)
+	offer_l.add_theme_color_override("font_color", Color(0.3, 1.0, 0.5))
+	pr.add_child(offer_l)
+	var bp := Button.new()
+	bp.text = "+"
+	bp.custom_minimum_size = Vector2(80, 64)
+	bp.add_theme_font_size_override("font_size", 40)
+	bp.pressed.connect(func(): _bump(10))
+	pr.add_child(bp)
 	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 10)
 	vb.add_child(hb)
 	var ba := Button.new()
-	ba.text = "قبول"
-	ba.add_theme_font_size_override("font_size", 28)
-	ba.custom_minimum_size = Vector2(170, 60)
+	ba.text = "اعرض السعر"
+	ba.add_theme_font_size_override("font_size", 26)
+	ba.custom_minimum_size = Vector2(190, 62)
 	ba.pressed.connect(_accept)
 	hb.add_child(ba)
 	var br := Button.new()
 	br.text = "رفض"
-	br.add_theme_font_size_override("font_size", 28)
-	br.custom_minimum_size = Vector2(170, 60)
+	br.add_theme_font_size_override("font_size", 26)
+	br.custom_minimum_size = Vector2(150, 62)
 	br.pressed.connect(_decline)
 	hb.add_child(br)
 	cl.add_child(panel)
@@ -329,14 +367,34 @@ func _offer() -> void:
 		drop_z = -250.0
 		car.position.z = 70.0
 	var d := pick_z - drop_z
-	fare = int(25.0 + d * 0.45)
-	req_l.text = "طلب جديد\nمن %s\nإلى %s\n%d جنيه · %d م" % [_area(pick_z), _area(drop_z), fare, int(d)]
+	base_fare = int(25.0 + d * 0.45)
+	offer = base_fare
+	fare = base_fare
+	req_l.text = "طلب جديد\nمن %s\nإلى %s\nالمسافة %d م · السعر المقترح %d" % [_area(pick_z), _area(drop_z), int(d), base_fare]
+	offer_l.text = "%d جنيه" % offer
 	panel.visible = true
+	panel.position.y = 760.0
+	create_tween().tween_property(panel, "position:y", 20.0, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	state = "offer"
+
+func _bump(v: int) -> void:
+	if state != "offer":
+		return
+	offer = clampi(offer + v, int(base_fare * 0.5), int(base_fare * 2.0))
+	offer_l.text = "%d جنيه" % offer
 
 func _accept() -> void:
 	if state != "offer":
 		return
+	var p := 1.0
+	if offer > base_fare:
+		p = clampf(1.0 - float(offer - base_fare) / (base_fare * 0.6), 0.03, 1.0)
+	if rng.randf() > p:
+		status_l.text = "الراكب رفض السعر %d. جرّب أقل" % offer
+		offer = maxi(base_fare, int(offer * 0.85))
+		offer_l.text = "%d جنيه" % offer
+		return
+	fare = offer
 	panel.visible = false
 	state = "pickup"
 	marker.visible = true
@@ -423,7 +481,7 @@ func _process(_d: float) -> void:
 			_offer()
 		if _fr == 2:
 			in_gas = true
-		if _fr == 6:
+		if _fr == 30:
 			var img := get_viewport().get_texture().get_image()
 			img.save_png("/tmp/gshot.png")
 			get_tree().quit()
