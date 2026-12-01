@@ -20,6 +20,8 @@ jobs:
           mkdir game; cat parts/p*.b64 | base64 -d > slim.zip; unzip -qo slim.zip -d game
           cp -r game/. . 
           cp code/main.gd main.gd
+          mkdir -p assets/cars
+          for f in extra/*.b64; do n=$(basename $f .b64); base64 -d $f > assets/cars/$n; done
           if [ "${{ matrix.variant }}" = strong ]; then
             sed -i 's/rendering_method="gl_compatibility"/rendering_method="forward_plus"/; s/rendering_method.mobile="gl_compatibility"/rendering_method.mobile="forward_plus"/; s/GL Compatibility/Forward Plus/' project.godot
           fi
