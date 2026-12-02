@@ -57,6 +57,12 @@ var day_only := false
 var day := 1
 var happiness := 70
 var goal := 50000
+var xp := 0
+var level := 1
+var streak5 := 0
+var ach := {}
+var save_t := 0.0
+const SAVE_PATH := "user://cairo_save.cfg"
 var fam_panel: PanelContainer
 var fam_l: Label
 var goal_b: ProgressBar
@@ -162,6 +168,8 @@ func _ready() -> void:
 	_weather_nodes()
 	_mk_pax()
 	_audio_init()
+	if not OS.get_cmdline_user_args().has("shot"):
+		_load_game()
 	print("ready ", Time.get_ticks_msec())
 	if OS.get_cmdline_user_args().has("shot"):
 		_shot_setup()
@@ -1010,6 +1018,72 @@ func _checkpoint_step() -> void:
 			else:
 				_say("عدّيت نقطة الشرطة بسلام")
 
+func _gain_xp(v: int) -> void:
+	xp += v
+	while xp >= level * 60:
+		xp -= level * 60
+		level += 1
+		_say("ترقية! مستوى %d" % level)
+
+func _unlock(id: String, txt: String) -> void:
+	if ach.has(id):
+		return
+	ach[id] = true
+	_gain_xp(40)
+	_say("إنجاز: " + txt)
+
+func _check_ach() -> void:
+	if trips_done >= 1:
+		_unlock("t1", "أول رحلة")
+	if trips_done >= 10:
+		_unlock("t10", "10 رحلات")
+	if trips_done >= 50:
+		_unlock("t50", "50 رحلة")
+	if streak5 >= 5:
+		_unlock("s5", "5 رحلات بـ 5 نجوم")
+	if cars_owned.size() > 1:
+		_unlock("car", "أول عربية جديدة")
+	if wallet >= 10000:
+		_unlock("w10k", "10000 جنيه في المحفظة")
+
+func _save_game() -> void:
+	var c := ConfigFile.new()
+	c.set_value("g", "wallet", wallet)
+	c.set_value("g", "day", day)
+	c.set_value("g", "cars_owned", cars_owned)
+	c.set_value("g", "car_id", car_id)
+	c.set_value("g", "debt_left", debt_left)
+	c.set_value("g", "debt_daily", debt_daily)
+	c.set_value("g", "happiness", happiness)
+	c.set_value("g", "goal", goal)
+	c.set_value("g", "trips", trips_done)
+	c.set_value("g", "ratings", ratings)
+	c.set_value("g", "xp", xp)
+	c.set_value("g", "level", level)
+	c.set_value("g", "ach", ach)
+	c.save(SAVE_PATH)
+
+func _load_game() -> void:
+	var c := ConfigFile.new()
+	if c.load(SAVE_PATH) != OK:
+		return
+	wallet = c.get_value("g", "wallet", wallet)
+	day = c.get_value("g", "day", day)
+	cars_owned = c.get_value("g", "cars_owned", cars_owned)
+	debt_left = c.get_value("g", "debt_left", 0)
+	debt_daily = c.get_value("g", "debt_daily", 0)
+	happiness = c.get_value("g", "happiness", happiness)
+	goal = c.get_value("g", "goal", goal)
+	trips_done = c.get_value("g", "trips", 0)
+	ratings = c.get_value("g", "ratings", [])
+	xp = c.get_value("g", "xp", 0)
+	level = c.get_value("g", "level", 1)
+	ach = c.get_value("g", "ach", {})
+	var cid: String = c.get_value("g", "car_id", "q_suv")
+	if CARS.has(cid) and cid != "q_suv":
+		_select_car(cid)
+	_say("تم تحميل اللعبة المحفوظة")
+
 func _new_day() -> void:
 	day += 1
 	var cost := RENT + FOOD
@@ -1110,6 +1184,7 @@ func _buy_car(id: String, installments: bool) -> void:
 		_say("مبروك! اشتريت %s كاش" % info["name"])
 	cars_owned.append(id)
 	_select_car(id)
+	_check_ach()
 
 func _select_car(id: String) -> void:
 	car_id = id
@@ -1327,6 +1402,10 @@ func _trip(dt: float) -> void:
 	if ratings.size() > 0:
 		avg /= ratings.size()
 	wallet_l.text = "المحفظة: %d جنيه · رحلات: %d · ★ %.1f" % [wallet, trips_done, avg]
+	save_t += get_physics_process_delta_time()
+	if save_t > 20.0 and not OS.get_cmdline_user_args().has("shot"):
+		save_t = 0.0
+		_save_game()
 	match state:
 		"wait":
 			status_l.text = "بنستنى طلب جديد..."
@@ -1378,6 +1457,9 @@ func _trip(dt: float) -> void:
 				wallet += fare + tip
 				trips_done += 1
 				_say("تقييم %d ★  +%d بقشيش" % [rt, tip])
+				_gain_xp(10 + rt * 4)
+				streak5 = streak5 + 1 if rt == 5 else 0
+				_check_ach()
 				marker.visible = false
 				status_l.text = "وصلنا ✓ +%d جنيه" % fare
 				state = "wait"
@@ -1390,6 +1472,9 @@ func _shot_setup() -> void:
 	wallet = 1240
 	happiness = 65
 	day = 3
+	level = 4
+	xp = 95
+	trips_done = 12
 	fam_panel.visible = false
 	gar_panel.visible = true
 	_garage_refresh()
@@ -1431,7 +1516,7 @@ func _physics_process(dt: float) -> void:
 	_checkpoint_step()
 	_stations(car.position.z)
 	fuel = maxf(0.0, fuel - abs(speed) * dt * 0.012)
-	fuel_l.text = "بنزين %d%%" % int(fuel)
+	fuel_l.text = "بنزين %d%% · مستوى %d (%d/%d)" % [int(fuel), level, xp, level * 60]
 	dmg_l.text = "ضرر %d%%" % int(minf(damage, 100.0))
 	_update_fam()
 	if wallet >= goal:
