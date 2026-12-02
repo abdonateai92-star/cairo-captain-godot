@@ -44,6 +44,15 @@ var dmg_l: Label
 var msg_l: Label
 var repair_b: Button
 var broken := false
+var sun: DirectionalLight3D
+var env: Environment
+var skym: ProceduralSkyMaterial
+var tod := 0.35
+var weather := 0
+var weather_t := 40.0
+var tod_l: Label
+var head_l: SpotLight3D
+var rain: CPUParticles3D
 const TRAFFIC_MODELS := ["q_taxi", "q_car", "q_car2", "q_sport"]
 const AREAS := ["الزمالك", "وسط البلد", "جاردن سيتي", "مدينة نصر", "المعادي", "مصر الجديدة", "التجمع الخامس", "الدقي", "المهندسين", "6 أكتوبر", "العباسية", "شبرا"]
 
@@ -65,47 +74,48 @@ func _ready() -> void:
 	_ui()
 	_traffic_init()
 	_checkpoints_init()
+	_weather_nodes()
 	print("ready ", Time.get_ticks_msec())
 	if OS.get_cmdline_user_args().has("shot"):
 		_shot_setup()
 
 func _env() -> void:
 	var we := WorldEnvironment.new()
-	var e := Environment.new()
+	env = Environment.new()
 	var sky := Sky.new()
-	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.16, 0.38, 0.8)
-	sm.sky_horizon_color = Color(0.72, 0.84, 0.95)
-	sm.ground_horizon_color = Color(0.72, 0.8, 0.88)
-	sm.ground_bottom_color = Color(0.35, 0.35, 0.36)
-	sm.sun_angle_max = 25.0
-	sky.sky_material = sm
-	e.background_mode = Environment.BG_SKY
-	e.sky = sky
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.82, 0.84, 0.88)
-	e.ambient_light_energy = 0.55
-	e.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	e.tonemap_exposure = 1.0
-	e.glow_enabled = true
-	e.glow_intensity = 0.5
-	e.glow_bloom = 0.05
-	e.fog_enabled = true
-	e.fog_light_color = Color(0.74, 0.82, 0.92)
-	e.fog_density = 0.0016
-	e.ssao_enabled = true
-	e.ssao_radius = 2.0
-	e.ssao_intensity = 2.5
-	e.ssil_enabled = false
-	e.ssr_enabled = true
-	e.ssr_max_steps = 48
-	e.adjustment_enabled = true
-	e.adjustment_saturation = 1.2
-	e.adjustment_contrast = 1.1
-	we.environment = e
+	skym = ProceduralSkyMaterial.new()
+	skym.sky_top_color = Color(0.16, 0.38, 0.8)
+	skym.sky_horizon_color = Color(0.72, 0.84, 0.95)
+	skym.ground_horizon_color = Color(0.72, 0.8, 0.88)
+	skym.ground_bottom_color = Color(0.35, 0.35, 0.36)
+	skym.sun_angle_max = 25.0
+	sky.sky_material = skym
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.82, 0.84, 0.88)
+	env.ambient_light_energy = 0.55
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_exposure = 1.0
+	env.glow_enabled = true
+	env.glow_intensity = 0.5
+	env.glow_bloom = 0.05
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.74, 0.82, 0.92)
+	env.fog_density = 0.0016
+	env.ssao_enabled = true
+	env.ssao_radius = 2.0
+	env.ssao_intensity = 2.5
+	env.ssil_enabled = false
+	env.ssr_enabled = true
+	env.ssr_max_steps = 48
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.2
+	env.adjustment_contrast = 1.1
+	we.environment = env
 	add_child(we)
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-48, 62, 0)
 	sun.light_energy = 1.7
 	sun.light_color = Color(1.0, 0.95, 0.85)
@@ -115,6 +125,83 @@ func _env() -> void:
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.0
 	add_child(sun)
+
+func _weather_nodes() -> void:
+	head_l = SpotLight3D.new()
+	head_l.position = Vector3(0, 1.1, -2.2)
+	head_l.spot_range = 42.0
+	head_l.spot_angle = 32.0
+	head_l.light_energy = 6.0
+	head_l.light_color = Color(1.0, 0.95, 0.8)
+	head_l.shadow_enabled = false
+	head_l.visible = false
+	car.add_child(head_l)
+	var tail := OmniLight3D.new()
+	tail.position = Vector3(0, 1.0, 2.4)
+	tail.light_color = Color(1.0, 0.12, 0.1)
+	tail.light_energy = 1.2
+	tail.omni_range = 6.0
+	tail.visible = false
+	tail.name = "tail_l"
+	car.add_child(tail)
+	rain = CPUParticles3D.new()
+	rain.amount = 700
+	rain.lifetime = 0.7
+	rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	rain.emission_box_extents = Vector3(25, 1, 35)
+	rain.direction = Vector3(0, -1, 0)
+	rain.initial_velocity_min = 28.0
+	rain.initial_velocity_max = 34.0
+	rain.gravity = Vector3(0, -9.8, 0)
+	rain.fixed_fps = 30
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.03, 0.55, 0.03)
+	var rm := StandardMaterial3D.new()
+	rm.albedo_color = Color(0.75, 0.82, 0.95, 0.5)
+	rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.material = rm
+	rain.mesh = bm
+	rain.position = Vector3(0, 14, -10)
+	rain.emitting = false
+	car.add_child(rain)
+
+func _daynight(dt: float) -> void:
+	tod = fmod(tod + dt / 240.0, 1.0)
+	weather_t -= dt
+	if weather_t <= 0.0:
+		weather_t = 50.0
+		var w := rng.randi_range(0, 4)
+		var nw := 0 if w <= 1 else (1 if w <= 3 else 2)
+		if nw != weather:
+			weather = nw
+			_say(["الجو صاف دلوقتي", "المطر بدأ يشتّي!", "شبورة تقيلة، بالراحة"][weather])
+	var elev: float = sin((tod - 0.25) * TAU)
+	var dl := clampf(elev * 1.6 + 0.15, 0.0, 1.0)
+	var dusk := clampf(1.0 - abs(elev) * 3.0, 0.0, 1.0)
+	sun.rotation_degrees = Vector3(-lerpf(8.0, 65.0, clampf(elev, 0.06, 1.0)), 62, 0)
+	sun.light_energy = lerpf(0.12, 1.7, dl)
+	sun.light_color = Color(1.0, 0.95, 0.85)
+	if elev <= 0.0:
+		sun.light_color = Color(0.55, 0.65, 0.95)
+	sun.light_color = sun.light_color.lerp(Color(1.0, 0.55, 0.3), dusk * 0.6 * (1.0 if elev > -0.05 else 0.0))
+	skym.sky_top_color = Color(0.16, 0.38, 0.8).lerp(Color(0.015, 0.025, 0.08), 1.0 - dl)
+	skym.sky_horizon_color = Color(0.72, 0.84, 0.95).lerp(Color(0.06, 0.07, 0.14), 1.0 - dl)
+	skym.sky_horizon_color = skym.sky_horizon_color.lerp(Color(1.0, 0.45, 0.18), dusk * 0.65 * (1.0 if elev > -0.08 else 0.0))
+	skym.ground_horizon_color = Color(0.72, 0.8, 0.88).lerp(Color(0.04, 0.045, 0.09), 1.0 - dl)
+	env.ambient_light_energy = lerpf(0.14, 0.55, dl)
+	var fog_c: Color = Color(0.74, 0.82, 0.92).lerp(Color(0.05, 0.06, 0.1), 1.0 - dl)
+	if weather == 2:
+		fog_c = fog_c.lerp(Color(0.55, 0.58, 0.62), 0.6 * dl + 0.2)
+	env.fog_light_color = fog_c
+	env.fog_density = 0.0016 + (0.008 if weather == 1 else (0.028 if weather == 2 else 0.0))
+	env.tonemap_exposure = lerpf(0.72, 1.0, dl)
+	var night := dl < 0.35
+	head_l.visible = night
+	(car.get_node("tail_l") as OmniLight3D).visible = night
+	rain.emitting = weather == 1
+	var hh := int(tod * 24.0) % 24
+	tod_l.text = "%02d:00  %s" % [hh, ["صاف", "مطر", "شبورة"][weather]]
 
 var _mc := {}
 func _fix(n: Node) -> void:
@@ -274,6 +361,11 @@ func _ui() -> void:
 	dmg_l.add_theme_font_size_override("font_size", 24)
 	_outline(dmg_l)
 	cl.add_child(dmg_l)
+	tod_l = Label.new()
+	tod_l.position = Vector2(30, 134)
+	tod_l.add_theme_font_size_override("font_size", 24)
+	_outline(tod_l)
+	cl.add_child(tod_l)
 	msg_l = Label.new()
 	msg_l.position = Vector2(300, 190)
 	msg_l.add_theme_font_size_override("font_size", 32)
@@ -411,10 +503,10 @@ func _traffic_step(dt: float) -> void:
 		if (t["on"]) and n.position.z > cz + 70.0:
 			n.position.z = cz - rng.randf_range(250.0, 330.0)
 		# slow down behind slower traffic is skipped; collision with player
-		var dz := absf(n.position.z - cz)
-		var dx := absf(n.position.x - car.position.x)
+		var dz: float = abs(n.position.z - cz)
+		var dx: float = abs(n.position.x - car.position.x)
 		if dz < 4.6 and dx < 2.0 and not broken:
-			var rel: float = absf(speed) + (float(t["v"]) if t["on"] else 0.0)
+			var rel: float = abs(speed) + (float(t["v"]) if t["on"] else 0.0)
 			_crash(rel)
 			n.position.z -= 10.0
 			speed = minf(speed, t["v"] * 0.6) if not t["on"] else speed * 0.2
@@ -475,7 +567,7 @@ func _checkpoint_step() -> void:
 			continue
 		if cz < z:
 			cp_done[z] = true
-			if absf(speed) > 17.0:
+			if abs(speed) > 17.0:
 				var f := 150
 				wallet -= f
 				_say("نقطة شرطة! مخالفة سرعة -%d جنيه" % f)
@@ -500,7 +592,7 @@ func _stations(cz: float) -> void:
 	# fuel station every 800 m: stop within 20 m at slow speed to refuel
 	var k := roundf((80.0 - cz) / 800.0)
 	var sz := 80.0 - k * 800.0 - 400.0
-	if k >= 0 and absf(cz - sz) < 20.0 and absf(speed) < 3.0 and fuel < 95.0:
+	if k >= 0 and abs(cz - sz) < 20.0 and abs(speed) < 3.0 and fuel < 95.0:
 		var liters := 95.0 - fuel
 		var cost := int(liters * 0.35)
 		fuel = 100.0
@@ -598,16 +690,16 @@ func _trip(dt: float) -> void:
 		"offer":
 			status_l.text = "طلب جديد"
 		"pickup":
-			var d := absf(cz - pick_z)
+			var d: float = abs(cz - pick_z)
 			status_l.text = "روح للراكب: %d م" % int(d)
-			if d < 9.0 and absf(speed) < 9.0:
+			if d < 9.0 and abs(speed) < 9.0:
 				state = "drop"
 				marker.position.z = drop_z
 				(marker.material_override as StandardMaterial3D).emission = Color(0.2, 0.6, 1.0)
 		"drop":
-			var d2 := absf(cz - drop_z)
+			var d2: float = abs(cz - drop_z)
 			status_l.text = "وصّل الراكب: %d م" % int(d2)
-			if d2 < 9.0 and absf(speed) < 9.0:
+			if d2 < 9.0 and abs(speed) < 9.0:
 				var rt := clampi(5 - int(trip_damage / 12.0), 1, 5)
 				var tip := 0
 				if rt >= 4 and rng.randf() < 0.5:
@@ -623,7 +715,9 @@ func _trip(dt: float) -> void:
 				wait_t = 3.0
 
 func _shot_setup() -> void:
-	pass
+	tod = 0.75
+	weather = 1
+	weather_t = 999.0
 
 func _physics_process(dt: float) -> void:
 	var l := in_left or Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
@@ -646,7 +740,7 @@ func _physics_process(dt: float) -> void:
 		speed = move_toward(speed, 0.0, 20.0 * dt)
 	var target := (1.0 if l else 0.0) - (1.0 if r else 0.0)
 	steer = lerpf(steer, target, 6.0 * dt)
-	yaw += steer * dt * 0.9 * clampf(absf(speed) / 8.0, 0.0, 1.0) * signf(speed)
+	yaw += steer * dt * 0.9 * clampf(abs(speed) / 8.0, 0.0, 1.0) * sign(speed)
 	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
 	car.position += fwd * speed * dt
 	car.position.x = clampf(car.position.x, -ROAD_W / 2 + 1.2, ROAD_W / 2 - 1.2)
@@ -654,12 +748,13 @@ func _physics_process(dt: float) -> void:
 	var cp := car.position - fwd * 7.5 + Vector3(0, 2.8, 0)
 	cam.position = cam.position.lerp(cp, 1.0 - exp(-8.0 * dt))
 	cam.look_at(car.position + fwd * 6.0 + Vector3(0, 1.0, 0))
-	hud.text = "%d" % int(absf(speed) * 3.6)
+	hud.text = "%d" % int(abs(speed) * 3.6)
 	_trip(dt)
+	_daynight(dt)
 	_traffic_step(dt)
 	_checkpoint_step()
 	_stations(car.position.z)
-	fuel = maxf(0.0, fuel - absf(speed) * dt * 0.012)
+	fuel = maxf(0.0, fuel - abs(speed) * dt * 0.012)
 	fuel_l.text = "بنزين %d%%" % int(fuel)
 	dmg_l.text = "ضرر %d%%" % int(minf(damage, 100.0))
 	if fuel <= 0.0 and not broken:
