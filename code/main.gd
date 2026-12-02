@@ -43,6 +43,16 @@ var ratings: Array = []
 var traffic: Array = []
 var checkpoints: Array = []
 var cp_done := {}
+var lic_exp := 22
+const LIC_FEE := 600
+const LIC_DAYS := 20
+var cp_stop := false
+var cp_speeding := false
+var cp_panel: PanelContainer
+var cp_l: Label
+var cp_b1: Button
+var cp_b2: Button
+var cp_phase := 0
 var msg_t := 0.0
 var fuel_l: Label
 var dmg_l: Label
@@ -441,7 +451,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b22"
+const BUILD := "b23"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
@@ -1237,6 +1247,7 @@ func _ui() -> void:
 	cl.add_child(dash)
 	cl.move_child(dash, 0)
 	_build_hub(cl)
+	_build_cp(cl)
 	_icon_bar(cl)
 	var bl := Label.new()
 	bl.text = "build " + BUILD
@@ -1364,18 +1375,81 @@ func _checkpoints_init() -> void:
 		z -= 260.0
 
 func _checkpoint_step() -> void:
+	if cp_stop:
+		return
 	var cz := car.position.z
 	for z in checkpoints:
 		if cp_done.has(z):
 			continue
 		if cz < z:
 			cp_done[z] = true
-			if abs(speed) > 17.0:
-				var f := 150
-				wallet -= f
-				_say("نقطة شرطة! مخالفة سرعة -%d جنيه" % f)
-			else:
-				_say("عدّيت نقطة الشرطة بسلام")
+			cp_stop = true
+			cp_phase = 0
+			cp_speeding = abs(speed) > 17.0
+			cp_l.text = "🚔 الشرطي: قف على جنب!\nرخصتك وورق العربية لو سمحت"
+			cp_b1.text = "اعرض الرخصة"
+			cp_b2.text = "كمّل وهرب (غرامة 300)"
+			cp_b2.visible = true
+			cp_panel.visible = true
+			touches.clear()
+			wheel_idx = -1
+
+func _cp_a() -> void:
+	if cp_phase == 1:
+		cp_panel.visible = false
+		cp_stop = false
+		return
+	cp_phase = 1
+	var t := ""
+	if day > lic_exp:
+		wallet -= 400
+		t = "الرخصة منتهية من يوم %d!\nغرامة 400 جنيه. جدّدها من القائمة > العيلة" % lic_exp
+	elif cp_speeding:
+		wallet -= 150
+		t = "الرخصة سليمة، بس سرعتك عالية.\nمخالفة سرعة 150 جنيه"
+	else:
+		t = "الرخصة تمام. اتفضل يا كابتن\nسواقة آمنة!"
+		_gain_xp(5)
+	cp_l.text = t
+	cp_b1.text = "تمام، كمّل"
+	cp_b2.visible = false
+
+func _cp_b() -> void:
+	wallet -= 300
+	_say("هربت من الكمين! غرامة 300 جنيه")
+	cp_panel.visible = false
+	cp_stop = false
+
+func _lic_renew() -> void:
+	if wallet < LIC_FEE:
+		_say("محتاج %d جنيه لتجديد الرخصة" % LIC_FEE)
+		return
+	wallet -= LIC_FEE
+	lic_exp = maxi(day, lic_exp) + LIC_DAYS
+	_say("تم تجديد الرخصة لحد يوم %d" % lic_exp)
+	if hub != null and hub.visible:
+		_hub_refresh()
+
+func _build_cp(cl: CanvasLayer) -> void:
+	cp_panel = PanelContainer.new()
+	cp_panel.position = Vector2(340, 170)
+	cp_panel.custom_minimum_size = Vector2(600, 0)
+	cp_panel.add_theme_stylebox_override("panel", _card_style(Color(0.05, 0.07, 0.14, 0.97), Color(0.3, 0.45, 1.0), 26, 4))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	cp_panel.add_child(v)
+	cp_l = _mk_label("", 28, Color(1, 1, 1), HORIZONTAL_ALIGNMENT_CENTER)
+	cp_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(cp_l)
+	cp_b1 = _mk_btn("", Color(0.15, 0.55, 0.9), 26)
+	cp_b1.custom_minimum_size = Vector2(0, 62)
+	cp_b1.pressed.connect(_cp_a)
+	v.add_child(cp_b1)
+	cp_b2 = _mk_btn("", Color(0.6, 0.22, 0.2), 22)
+	cp_b2.pressed.connect(_cp_b)
+	v.add_child(cp_b2)
+	cp_panel.visible = false
+	cl.add_child(cp_panel)
 
 func _toggle_ach() -> void:
 	ach_panel.visible = not ach_panel.visible
@@ -1431,6 +1505,7 @@ func _save_game() -> void:
 	c.set_value("g", "level", level)
 	c.set_value("g", "ach", ach)
 	c.set_value("g", "ups", ups)
+	c.set_value("g", "lic", lic_exp)
 	c.save(SAVE_PATH)
 
 func _load_game() -> void:
@@ -1450,6 +1525,7 @@ func _load_game() -> void:
 	level = c.get_value("g", "level", 1)
 	ach = c.get_value("g", "ach", {})
 	ups = c.get_value("g", "ups", {})
+	lic_exp = c.get_value("g", "lic", 22)
 	var cid: String = c.get_value("g", "car_id", "q_suv")
 	if CARS.has(cid) and cid != "q_suv":
 		_select_car(cid)
@@ -1461,6 +1537,10 @@ func _new_day() -> void:
 	wallet -= cost
 	happiness = maxi(0, happiness - 15)
 	var msg := "يوم %d: إيجار وأكل -%d جنيه" % [day, cost]
+	if day == lic_exp + 1:
+		msg += " · رخصتك خلصت! جدّدها (%d)" % LIC_FEE
+	elif lic_exp - day in [1, 2, 3] and day <= lic_exp:
+		msg += " · الرخصة بتخلص بعد %d يوم" % (lic_exp - day + 1)
 	if debt_left > 0:
 		var p := mini(debt_daily, debt_left)
 		debt_left -= p
@@ -1505,6 +1585,8 @@ func _garage_refresh() -> void:
 
 func _input(ev: InputEvent) -> void:
 	if hub != null and hub.visible:
+		return
+	if cp_stop:
 		return
 	if ev is InputEventScreenTouch:
 		var idx: int = ev.index
@@ -2021,6 +2103,12 @@ func _hub_family() -> void:
 	v2.add_child(_mk_label("اليوم رقم %d · مستوى %d" % [day, level], 24, Color(0.7, 0.8, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
 	var xpb := _mk_bar(float(xp) / float(level * 60), Color(0.3, 0.7, 1.0), 16)
 	v2.add_child(xpb)
+	var expired := day > lic_exp
+	v2.add_child(_mk_label(("الرخصة منتهية!" if expired else "الرخصة سارية لحد يوم %d" % lic_exp), 24, Color(1.0, 0.4, 0.35) if expired else Color(0.5, 1.0, 0.6), HORIZONTAL_ALIGNMENT_CENTER))
+	var lb := _mk_btn("جدّد الرخصة  ·  %d جنيه" % LIC_FEE, Color(0.2, 0.45, 0.85), 22)
+	lb.disabled = wallet < LIC_FEE
+	lb.pressed.connect(_lic_renew)
+	v2.add_child(lb)
 
 func _ach_progress(k: String) -> float:
 	match k:
@@ -2384,6 +2472,12 @@ func _shot_setup() -> void:
 		panel.position.y = 20.0
 	if ua.has("cock"):
 		_toggle_cam()
+	if ua.has("cp"):
+		cp_stop = true
+		cp_l.text = "🚔 الشرطي: قف على جنب!\nرخصتك وورق العربية لو سمحت"
+		cp_b1.text = "اعرض الرخصة"
+		cp_b2.text = "كمّل وهرب (غرامة 300)"
+		cp_panel.visible = true
 	if ua.has("hubg"):
 		_open_hub("garage")
 	elif ua.has("hubf"):
@@ -2396,6 +2490,11 @@ func _physics_process(dt: float) -> void:
 	var r := in_right or Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
 	var g := in_gas or touches.values().has("gas") or Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)
 	var b := in_brake or touches.values().has("brake") or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)
+	if cp_stop:
+		g = false
+		b = true
+		if speed > 0.5:
+			speed -= 18.0 * dt
 	if g:
 		speed += accel * dt if speed >= 0.0 else 30.0 * dt
 	elif b:
