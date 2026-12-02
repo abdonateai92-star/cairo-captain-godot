@@ -53,6 +53,7 @@ var weather_t := 40.0
 var tod_l: Label
 var head_l: SpotLight3D
 var rain: CPUParticles3D
+var day_only := false
 const TRAFFIC_MODELS := ["q_taxi", "q_car", "q_car2", "q_sport"]
 const AREAS := ["الزمالك", "وسط البلد", "جاردن سيتي", "مدينة نصر", "المعادي", "مصر الجديدة", "التجمع الخامس", "الدقي", "المهندسين", "6 أكتوبر", "العباسية", "شبرا"]
 
@@ -139,8 +140,8 @@ func _weather_nodes() -> void:
 	var tail := OmniLight3D.new()
 	tail.position = Vector3(0, 1.0, 2.4)
 	tail.light_color = Color(1.0, 0.12, 0.1)
-	tail.light_energy = 1.2
-	tail.omni_range = 6.0
+	tail.light_energy = 0.45
+	tail.omni_range = 3.5
 	tail.visible = false
 	tail.name = "tail_l"
 	car.add_child(tail)
@@ -167,12 +168,20 @@ func _weather_nodes() -> void:
 	car.add_child(rain)
 
 func _daynight(dt: float) -> void:
-	tod = fmod(tod + dt / 240.0, 1.0)
+	var elev0: float = sin((tod - 0.25) * TAU)
+	var spd := 1.0
+	if elev0 < 0.0:
+		spd = 2.4
+	if day_only and elev0 < 0.15:
+		spd = 8.0
+	tod = fmod(tod + dt / 240.0 * spd, 1.0)
 	weather_t -= dt
 	if weather_t <= 0.0:
 		weather_t = 50.0
 		var w := rng.randi_range(0, 4)
 		var nw := 0 if w <= 1 else (1 if w <= 3 else 2)
+		if day_only and nw == 2:
+			nw = 0
 		if nw != weather:
 			weather = nw
 			_say(["الجو صاف دلوقتي", "المطر بدأ يشتّي!", "شبورة تقيلة، بالراحة"][weather])
@@ -180,28 +189,31 @@ func _daynight(dt: float) -> void:
 	var dl := clampf(elev * 1.6 + 0.15, 0.0, 1.0)
 	var dusk := clampf(1.0 - abs(elev) * 3.0, 0.0, 1.0)
 	sun.rotation_degrees = Vector3(-lerpf(8.0, 65.0, clampf(elev, 0.06, 1.0)), 62, 0)
-	sun.light_energy = lerpf(0.12, 1.7, dl)
+	sun.light_energy = lerpf(0.35, 1.7, dl)
 	sun.light_color = Color(1.0, 0.95, 0.85)
 	if elev <= 0.0:
-		sun.light_color = Color(0.55, 0.65, 0.95)
+		sun.light_color = Color(0.6, 0.7, 0.95)
 	sun.light_color = sun.light_color.lerp(Color(1.0, 0.55, 0.3), dusk * 0.6 * (1.0 if elev > -0.05 else 0.0))
-	skym.sky_top_color = Color(0.16, 0.38, 0.8).lerp(Color(0.015, 0.025, 0.08), 1.0 - dl)
-	skym.sky_horizon_color = Color(0.72, 0.84, 0.95).lerp(Color(0.06, 0.07, 0.14), 1.0 - dl)
+	skym.sky_top_color = Color(0.16, 0.38, 0.8).lerp(Color(0.05, 0.08, 0.16), 1.0 - dl)
+	skym.sky_horizon_color = Color(0.72, 0.84, 0.95).lerp(Color(0.12, 0.14, 0.24), 1.0 - dl)
 	skym.sky_horizon_color = skym.sky_horizon_color.lerp(Color(1.0, 0.45, 0.18), dusk * 0.65 * (1.0 if elev > -0.08 else 0.0))
-	skym.ground_horizon_color = Color(0.72, 0.8, 0.88).lerp(Color(0.04, 0.045, 0.09), 1.0 - dl)
-	env.ambient_light_energy = lerpf(0.14, 0.55, dl)
-	var fog_c: Color = Color(0.74, 0.82, 0.92).lerp(Color(0.05, 0.06, 0.1), 1.0 - dl)
-	if weather == 2:
+	skym.ground_horizon_color = Color(0.72, 0.8, 0.88).lerp(Color(0.07, 0.08, 0.14), 1.0 - dl)
+	env.ambient_light_energy = lerpf(0.34, 0.55, dl)
+	var fog_c: Color = Color(0.74, 0.82, 0.92).lerp(Color(0.1, 0.12, 0.18), 1.0 - dl)
+	var w_eff := weather
+	if day_only and w_eff == 2:
+		w_eff = 0
+	if w_eff == 2:
 		fog_c = fog_c.lerp(Color(0.55, 0.58, 0.62), 0.6 * dl + 0.2)
 	env.fog_light_color = fog_c
-	env.fog_density = 0.0016 + (0.008 if weather == 1 else (0.028 if weather == 2 else 0.0))
-	env.tonemap_exposure = lerpf(0.72, 1.0, dl)
+	env.fog_density = 0.0016 + (0.005 if w_eff == 1 else (0.022 if w_eff == 2 else 0.0))
+	env.tonemap_exposure = lerpf(0.85, 1.0, dl)
 	var night := dl < 0.35
 	head_l.visible = night
 	(car.get_node("tail_l") as OmniLight3D).visible = night
-	rain.emitting = weather == 1
+	rain.emitting = w_eff == 1
 	var hh := int(tod * 24.0) % 24
-	tod_l.text = "%02d:00  %s" % [hh, ["صاف", "مطر", "شبورة"][weather]]
+	tod_l.text = "%02d:00  %s" % [hh, ["صاف", "مطر", "شبورة"][w_eff]]
 
 var _mc := {}
 func _fix(n: Node) -> void:
@@ -366,6 +378,14 @@ func _ui() -> void:
 	tod_l.add_theme_font_size_override("font_size", 24)
 	_outline(tod_l)
 	cl.add_child(tod_l)
+	var day_b := Button.new()
+	day_b.text = "نهار دائم"
+	day_b.position = Vector2(30, 170)
+	day_b.size = Vector2(220, 56)
+	day_b.add_theme_font_size_override("font_size", 22)
+	day_b.toggle_mode = true
+	day_b.toggled.connect(func(on: bool): day_only = on)
+	cl.add_child(day_b)
 	msg_l = Label.new()
 	msg_l.position = Vector2(300, 190)
 	msg_l.add_theme_font_size_override("font_size", 32)
