@@ -516,7 +516,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b32"
+const BUILD := "b33"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
@@ -1802,6 +1802,7 @@ func _tl_step(dt: float) -> void:
 			if tl_state == 0:
 				wallet -= 100
 				_say("قطعت الإشارة الحمرا! غرامة 100 جنيه")
+				_pol_start()
 		if cz > zz2 + 40.0:
 			tl_fined.erase(zz2)
 
@@ -1836,6 +1837,97 @@ func _xt_step(dt: float) -> void:
 			n.position.x -= float(t["v"]) * dt
 		if n.position.x < -6.5:
 			n.position.x = NS_X + 2.0
+
+var pol: Node3D = null
+var pol_state := 0
+var pol_t := 0.0
+var pol_v := 0.0
+var pol_l1: OmniLight3D
+var pol_l2: OmniLight3D
+var pol_bar1: MeshInstance3D
+var pol_bar2: MeshInstance3D
+
+func _pol_start() -> void:
+	if pol != null:
+		return
+	var m := _load_car("q_sport")
+	if m == null:
+		return
+	pol = Node3D.new()
+	m.rotation_degrees.y = 180.0
+	pol.add_child(m)
+	var mk := func(col: Color, x: float) -> MeshInstance3D:
+		var b := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.5, 0.18, 0.3)
+		b.mesh = bm
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = col
+		mat.emission_enabled = true
+		mat.emission = col
+		mat.emission_energy_multiplier = 4.0
+		b.material_override = mat
+		b.position = Vector3(x, 1.45, 0.0)
+		return b
+	pol_bar1 = mk.call(Color(1, 0.05, 0.05), -0.3)
+	pol_bar2 = mk.call(Color(0.1, 0.25, 1.0), 0.3)
+	pol.add_child(pol_bar1)
+	pol.add_child(pol_bar2)
+	pol_l1 = OmniLight3D.new()
+	pol_l1.light_color = Color(1, 0.1, 0.1)
+	pol_l1.omni_range = 14.0
+	pol_l1.position = Vector3(-0.3, 1.8, 0)
+	pol.add_child(pol_l1)
+	pol_l2 = OmniLight3D.new()
+	pol_l2.light_color = Color(0.2, 0.3, 1.0)
+	pol_l2.omni_range = 14.0
+	pol_l2.position = Vector3(0.3, 1.8, 0)
+	pol.add_child(pol_l2)
+	pol.position = Vector3(car.position.x, 0, car.position.z + 70.0)
+	add_child(pol)
+	pol_state = 1
+	pol_t = 0.0
+	pol_v = maxf(abs(speed), 12.0)
+	_say("🚨 الشرطة وراك! وقف على جنب")
+
+func _pol_end() -> void:
+	if pol != null:
+		pol.queue_free()
+	pol = null
+	pol_state = 0
+
+func _pol_step(dt: float) -> void:
+	if pol == null:
+		return
+	pol_t += dt
+	var fl := sin(pol_t * 14.0) > 0.0
+	pol_l1.light_energy = 6.0 if fl else 0.3
+	pol_l2.light_energy = 0.3 if fl else 6.0
+	(pol_bar1.material_override as StandardMaterial3D).emission_energy_multiplier = 5.0 if fl else 0.3
+	(pol_bar2.material_override as StandardMaterial3D).emission_energy_multiplier = 0.3 if fl else 5.0
+	var gap: float = pol.position.z - car.position.z
+	if pol_state == 1:
+		var target_v: float = clampf(abs(speed) + 6.0 + gap * 0.25, 8.0, 40.0)
+		pol_v = move_toward(pol_v, target_v, 14.0 * dt)
+		if gap > 9.0:
+			pol.position.z -= pol_v * dt
+		else:
+			pol.position.z = car.position.z + 9.0
+		pol.position.x = lerpf(pol.position.x, car.position.x, 1.5 * dt)
+		if gap < 14.0 and abs(speed) < 2.0:
+			pol_state = 2
+			pol_t = 0.0
+			wallet -= 150
+			_say("وقفت للشرطي. غرامة 150 جنيه، اتفضل كمّل")
+		elif pol_t > 25.0:
+			wallet -= 400
+			_say("هربت من الشرطة! غرامة 400 جنيه")
+			_pol_end()
+		elif gap < 11.0 and abs(speed) > 12.0 and int(pol_t * 2.0) % 6 == 0:
+			speed *= 0.97
+	elif pol_state == 2:
+		if pol_t > 3.5:
+			_pol_end()
 
 func _traffic_step(dt: float) -> void:
 	var cz := car.position.z
@@ -3226,6 +3318,13 @@ func _shot_setup() -> void:
 	if ua.has("offer"):
 		_offer()
 		panel.position.y = 20.0
+	if ua.has("pol"):
+		_pol_start()
+		if pol != null:
+			pol.position.z = car.position.z - 16.0
+			pol_state = 2
+			pol_t = -100.0
+			pol.position.x = 3.0
 	if ua.has("cock"):
 		_toggle_cam()
 	if ua.has("cp"):
@@ -3358,6 +3457,7 @@ func _physics_process(dt: float) -> void:
 	_peds_step(dt)
 	_traffic_step(dt)
 	_tl_step(dt)
+	_pol_step(dt)
 	_xt_step(dt)
 	_checkpoint_step()
 	_stations(car.position.z)
