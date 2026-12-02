@@ -517,7 +517,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b34"
+const BUILD := "b35"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
@@ -1992,12 +1992,24 @@ func _traffic_step(dt: float) -> void:
 		var dir := 1.0 if t["on"] else -1.0
 		var slow := 1.0
 		for u in traffic:
-			if u["n"] == n or u["on"] != t["on"] or u["lane"] != t["lane"]:
+			if u["n"] == n or u["on"] != t["on"] or u["lane"] != t["lane"] or int(u.get("turn", 0)) != 0:
 				continue
 			var ahead: float = (u["n"].position.z - n.position.z) * dir
 			if ahead > 0.0 and ahead < 16.0:
 				slow = minf(slow, clampf((ahead - 7.0) / 9.0, 0.0, 1.0))
+		var tn: int = int(t.get("turn", 0))
+		if tn != 0:
+			_tcar_turn(t, dt)
+			continue
+		var pz0: float = n.position.z
 		n.position.z += dir * t["v"] * slow * dt
+		if (not t["on"]) and float(t["lane"]) > 5.0:
+			for zc0 in CROSS:
+				var zt: float = float(zc0) + 8.75
+				if pz0 > zt and n.position.z <= zt and rng.randf() < 0.4:
+					t["turn"] = 1
+					t["h"] = 0.0
+					t["zc"] = float(zc0)
 		# recycle
 		if (not t["on"]) and n.position.z > cz + 70.0:
 			n.position.z = cz - rng.randf_range(250.0, 330.0)
@@ -2011,6 +2023,27 @@ func _traffic_step(dt: float) -> void:
 			_crash(rel)
 			n.position.z -= 10.0
 			speed = minf(speed, t["v"] * 0.6) if not t["on"] else speed * 0.2
+
+func _tcar_turn(t: Dictionary, dt: float) -> void:
+	var n: Node3D = t["n"]
+	var sp: float = minf(float(t["v"]), 6.5)
+	var h: float = t["h"]
+	if int(t["turn"]) == 1:
+		h -= dt * sp / 7.0
+		if h <= -PI * 0.5:
+			h = -PI * 0.5
+			t["turn"] = 2
+			n.position.z = float(t["zc"]) + 1.75
+		t["h"] = h
+		n.rotation.y = h
+	var d := Vector3(-sin(h), 0.0, -cos(h))
+	n.position += d * sp * dt
+	# yield: do not recycle until far from the player
+	if n.position.x > NS_X + 90.0 or n.position.distance_to(car.position) > 260.0:
+		t["turn"] = 0
+		t["h"] = 0.0
+		n.rotation.y = 0.0
+		n.position = Vector3(float(t["lane"]), 0.0, car.position.z - rng.randf_range(250.0, 330.0))
 
 func _crash(rel: float) -> void:
 	var d := clampf(rel * 1.2, 4.0, 40.0)
@@ -3381,6 +3414,26 @@ func _shot_setup() -> void:
 			p["state"] = 1
 			p["n"].position.x = -4.0 + float(xi) * 2.2
 			xi += 1
+	if ua.has("tt"):
+		var c0t: float = CROSS[0]
+		var pp2 := Vector3(-3.0, 0, c0t + 70.0)
+		car.position = pp2
+		prev_pos = pp2
+		shot_cam = true
+		cam.position = Vector3(3.0, 7.0, c0t + 24.0)
+		cam.look_at(Vector3(18.0, 0.5, c0t + 2.0))
+		cam.fov = 60.0
+		var pz1: float = c0t + 14.0
+		var k := 0
+		for t in traffic:
+			if bool(t["on"]) or k >= 3:
+				continue
+			t["zc"] = pz1 - 14.0
+			t["turn"] = 1 if k == 0 else 2
+			t["h"] = -0.7 if k == 0 else -PI * 0.5
+			t["n"].rotation.y = t["h"]
+			t["n"].position = Vector3(9.0, 0, c0t + 5.0) if k == 0 else Vector3(14.0 + 9.0 * float(k), 0, c0t + 1.75)
+			k += 1
 	if ua.has("pol"):
 		_pol_start()
 		if pol != null:
