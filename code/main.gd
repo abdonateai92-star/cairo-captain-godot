@@ -54,6 +54,15 @@ var tod_l: Label
 var head_l: SpotLight3D
 var rain: CPUParticles3D
 var day_only := false
+var day := 1
+var happiness := 70
+var goal := 50000
+var fam_panel: PanelContainer
+var fam_l: Label
+var goal_b: ProgressBar
+var goal_l: Label
+const RENT := 100
+const FOOD := 60
 var pax: Node3D
 var pax_shirt: StandardMaterial3D
 var pick_side := 1.0
@@ -343,7 +352,10 @@ func _daynight(dt: float) -> void:
 		spd = 2.4
 	if day_only and elev0 < 0.15:
 		spd = 8.0
+	var old_tod := tod
 	tod = fmod(tod + dt / 240.0 * spd, 1.0)
+	if tod < old_tod:
+		_new_day()
 	weather_t -= dt
 	if weather_t <= 0.0:
 		weather_t = 50.0
@@ -679,6 +691,50 @@ func _ui() -> void:
 	day_b.toggle_mode = true
 	day_b.toggled.connect(func(on: bool): day_only = on)
 	cl.add_child(day_b)
+	var fb := Button.new()
+	fb.text = "العيلة"
+	fb.position = Vector2(30, 240)
+	fb.size = Vector2(220, 56)
+	fb.add_theme_font_size_override("font_size", 22)
+	fb.pressed.connect(func(): fam_panel.visible = not fam_panel.visible)
+	cl.add_child(fb)
+	fam_panel = PanelContainer.new()
+	fam_panel.position = Vector2(30, 308)
+	fam_panel.custom_minimum_size = Vector2(370, 0)
+	var fsb := StyleBoxFlat.new()
+	fsb.bg_color = Color(0.06, 0.07, 0.1, 0.92)
+	fsb.border_color = Color(0.25, 0.27, 0.32)
+	fsb.set_border_width_all(5)
+	fsb.set_corner_radius_all(24)
+	fsb.content_margin_left = 16
+	fsb.content_margin_right = 16
+	fsb.content_margin_top = 14
+	fsb.content_margin_bottom = 14
+	fam_panel.add_theme_stylebox_override("panel", fsb)
+	var vbf := VBoxContainer.new()
+	vbf.add_theme_constant_override("separation", 8)
+	fam_panel.add_child(vbf)
+	fam_l = Label.new()
+	fam_l.add_theme_font_size_override("font_size", 24)
+	fam_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbf.add_child(fam_l)
+	var send_b := Button.new()
+	send_b.text = "ابعت 200 جنيه للعيلة"
+	send_b.add_theme_font_size_override("font_size", 22)
+	send_b.pressed.connect(_send_home)
+	vbf.add_child(send_b)
+	fam_panel.visible = false
+	cl.add_child(fam_panel)
+	goal_l = Label.new()
+	goal_l.position = Vector2(340, 470)
+	goal_l.add_theme_font_size_override("font_size", 22)
+	_outline(goal_l)
+	cl.add_child(goal_l)
+	goal_b = ProgressBar.new()
+	goal_b.position = Vector2(340, 500)
+	goal_b.size = Vector2(280, 18)
+	goal_b.show_percentage = false
+	cl.add_child(goal_b)
 	var mm := MiniMap.new()
 	mm.main = self
 	mm.position = Vector2(690, 20)
@@ -892,6 +948,40 @@ func _checkpoint_step() -> void:
 			else:
 				_say("عدّيت نقطة الشرطة بسلام")
 
+func _new_day() -> void:
+	day += 1
+	var cost := RENT + FOOD
+	wallet -= cost
+	happiness = maxi(0, happiness - 15)
+	if wallet < 0:
+		_say("يوم %d: إيجار وأكل -%d · عليك ديون!" % [day, cost])
+	else:
+		_say("يوم %d: إيجار وأكل -%d جنيه" % [day, cost])
+	if happiness < 30:
+		status_l.text = "العيلة زعلانة، ابعت فلوس"
+
+func _send_home() -> void:
+	if wallet < 200:
+		_say("مش معاك 200 جنيه كفاية")
+		return
+	wallet -= 200
+	happiness = mini(100, happiness + 25)
+	_say("بعتت 200 جنيه للعيلة")
+	_update_fam()
+
+func _update_fam() -> void:
+	if fam_l == null:
+		return
+	var mood := "مبسوطين"
+	if happiness < 30:
+		mood = "زعلانين منك"
+	elif happiness < 60:
+		mood = "مستنيين منك"
+	fam_l.text = "مراتك وولادك الاتنين\nالسعادة: %d%% · %s" % [happiness, mood]
+	goal_l.text = "هدف الشقة: %d / %d جنيه" % [maxi(wallet, 0), goal]
+	goal_b.max_value = goal
+	goal_b.value = clampi(wallet, 0, goal)
+
 func _say(t: String) -> void:
 	msg_l.text = t
 	msg_t = 3.5
@@ -1102,6 +1192,11 @@ func _shot_setup() -> void:
 	tod = 0.75
 	weather = 1
 	weather_t = 999.0
+	wallet = 1240
+	happiness = 65
+	day = 3
+	fam_panel.visible = true
+	_update_fam()
 
 func _physics_process(dt: float) -> void:
 	var l := in_left or Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
@@ -1141,6 +1236,10 @@ func _physics_process(dt: float) -> void:
 	fuel = maxf(0.0, fuel - abs(speed) * dt * 0.012)
 	fuel_l.text = "بنزين %d%%" % int(fuel)
 	dmg_l.text = "ضرر %d%%" % int(minf(damage, 100.0))
+	_update_fam()
+	if wallet >= goal:
+		goal *= 2
+		_say("مبروك! حققت هدفك! هدف جديد: %d جنيه" % goal)
 	if fuel <= 0.0 and not broken:
 		_say("البنزين خلص!")
 	msg_t -= dt
