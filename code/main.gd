@@ -471,7 +471,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b27"
+const BUILD := "b28"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
@@ -676,8 +676,8 @@ func _weather_nodes() -> void:
 	var tail := OmniLight3D.new()
 	tail.position = Vector3(0, 1.0, 2.4)
 	tail.light_color = Color(1.0, 0.12, 0.1)
-	tail.light_energy = 0.45
-	tail.omni_range = 3.5
+	tail.light_energy = 1.4
+	tail.omni_range = 5.5
 	tail.visible = false
 	tail.name = "tail_l"
 	car.add_child(tail)
@@ -728,7 +728,7 @@ func _daynight(dt: float) -> void:
 	var dl := clampf(elev * 1.6 + 0.15, 0.0, 1.0)
 	var dusk := clampf(1.0 - abs(elev) * 3.0, 0.0, 1.0)
 	sun.rotation_degrees = Vector3(-lerpf(8.0, 65.0, clampf(elev, 0.06, 1.0)), 62, 0)
-	sun.light_energy = lerpf(0.35, 1.7, dl)
+	sun.light_energy = lerpf(0.7, 1.7, dl)
 	sun.light_color = Color(1.0, 0.95, 0.85)
 	if elev <= 0.0:
 		sun.light_color = Color(0.6, 0.7, 0.95)
@@ -737,7 +737,7 @@ func _daynight(dt: float) -> void:
 	skym.sky_horizon_color = Color(0.72, 0.84, 0.95).lerp(Color(0.12, 0.14, 0.24), 1.0 - dl)
 	skym.sky_horizon_color = skym.sky_horizon_color.lerp(Color(1.0, 0.45, 0.18), dusk * 0.65 * (1.0 if elev > -0.08 else 0.0))
 	skym.ground_horizon_color = Color(0.72, 0.8, 0.88).lerp(Color(0.07, 0.08, 0.14), 1.0 - dl)
-	env.ambient_light_energy = lerpf(0.34, 0.55, dl)
+	env.ambient_light_energy = lerpf(0.75, 0.6, dl)
 	var fog_c: Color = Color(0.74, 0.82, 0.92).lerp(Color(0.1, 0.12, 0.18), 1.0 - dl)
 	var w_eff := weather
 	if day_only and w_eff == 2:
@@ -746,7 +746,7 @@ func _daynight(dt: float) -> void:
 		fog_c = fog_c.lerp(Color(0.55, 0.58, 0.62), 0.6 * dl + 0.2)
 	env.fog_light_color = fog_c
 	env.fog_density = 0.0026 + (0.005 if w_eff == 1 else (0.022 if w_eff == 2 else 0.0))
-	env.tonemap_exposure = lerpf(0.85, 1.0, dl)
+	env.tonemap_exposure = lerpf(1.2, 1.0, dl)
 	var night := dl < 0.35
 	head_l.visible = night
 	(car.get_node("tail_l") as OmniLight3D).visible = night
@@ -1179,7 +1179,7 @@ func _ui() -> void:
 	area_l.add_theme_font_size_override("font_size", 28)
 	cl.add_child(area_l)
 	status_l = Label.new()
-	status_l.position = Vector2(380, 130)
+	status_l.position = Vector2(380, 215)
 	status_l.add_theme_font_size_override("font_size", 26)
 	cl.add_child(status_l)
 	_outline(wallet_l)
