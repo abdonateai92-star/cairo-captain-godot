@@ -80,6 +80,18 @@ var debt_left := 0
 var debt_daily := 0
 var gar_panel: PanelContainer
 var gar_vb: VBoxContainer
+var audio: AudioStreamPlayer
+var apb: AudioStreamGeneratorPlayback
+var eng_ph := 0.0
+var horn_ph := 0.0
+var horn_t := 0.0
+var door_t := 0.0
+var radio_on := false
+var radio_t := 0.0
+var note_i := 0
+var note_ph := 0.0
+const SCALE := [293.66, 311.13, 369.99, 392.0, 440.0, 466.16, 554.37, 587.33]
+const TUNE := [0, 2, 4, 3, 5, 4, 2, 1, 0, 2, 4, 7, 5, 4, 2, 0]
 var pax: Node3D
 var pax_shirt: StandardMaterial3D
 var pick_side := 1.0
@@ -149,6 +161,7 @@ func _ready() -> void:
 	_clutter()
 	_weather_nodes()
 	_mk_pax()
+	_audio_init()
 	print("ready ", Time.get_ticks_msec())
 	if OS.get_cmdline_user_args().has("shot"):
 		_shot_setup()
@@ -759,6 +772,12 @@ func _ui() -> void:
 	gar_panel.add_child(gar_vb)
 	gar_panel.visible = false
 	cl.add_child(gar_panel)
+	var radio_b := Button.new()
+	radio_b.text = "راديو"
+	radio_b.position = Vector2(30, 380)
+	radio_b.size = Vector2(220, 56)
+	radio_b.add_theme_font_size_override("font_size", 22)
+	radio_b.toggle_mode = true
 	goal_l = Label.new()
 	goal_l.position = Vector2(340, 470)
 	goal_l.add_theme_font_size_override("font_size", 22)
@@ -769,6 +788,15 @@ func _ui() -> void:
 	goal_b.size = Vector2(280, 18)
 	goal_b.show_percentage = false
 	cl.add_child(goal_b)
+	radio_b.toggled.connect(func(on: bool): radio_on = on)
+	cl.add_child(radio_b)
+	var horn_b := Button.new()
+	horn_b.text = "بوق"
+	horn_b.position = Vector2(645, 420)
+	horn_b.size = Vector2(130, 80)
+	horn_b.add_theme_font_size_override("font_size", 28)
+	horn_b.pressed.connect(func(): horn_t = 0.5)
+	cl.add_child(horn_b)
 	var mm := MiniMap.new()
 	mm.main = self
 	mm.position = Vector2(690, 20)
@@ -1099,6 +1127,54 @@ func _select_car(id: String) -> void:
 		car.move_child(car_model, 0)
 	_garage_refresh()
 
+func _audio_init() -> void:
+	audio = AudioStreamPlayer.new()
+	var gen := AudioStreamGenerator.new()
+	gen.mix_rate = 22050.0
+	gen.buffer_length = 0.3
+	audio.stream = gen
+	audio.volume_db = -6.0
+	add_child(audio)
+	audio.play()
+	apb = audio.get_stream_playback()
+
+func _audio_fill() -> void:
+	if apb == null:
+		return
+	var n: int = apb.get_frames_available()
+	if n <= 0:
+		return
+	var sr := 22050.0
+	var eng_f: float = 55.0 + abs(speed) * 3.5
+	for i in n:
+		var s := 0.0
+		eng_ph += eng_f / sr
+		if eng_ph > 1.0:
+			eng_ph -= 1.0
+		s += sin(eng_ph * TAU) * 0.10 + sin(eng_ph * 2.0 * TAU) * 0.04
+		if horn_t > 0.0:
+			horn_ph += 420.0 / sr
+			if horn_ph > 1.0:
+				horn_ph -= 1.0
+			s += sin(horn_ph * TAU) * 0.16 + sin(horn_ph * 1.25 * TAU) * 0.08
+		if door_t > 0.0:
+			s += sin(door_t * 60.0 * TAU) * door_t * 1.6
+		if radio_on:
+			note_ph += SCALE[TUNE[note_i]] / sr
+			if note_ph > 1.0:
+				note_ph -= 1.0
+			var env: float = clampf(radio_t / 0.35, 0.0, 1.0)
+			s += sin(note_ph * TAU) * 0.09 * env + sin(note_ph * 0.5 * TAU) * 0.04 * env
+		apb.push_frame(Vector2(s, s))
+	var dt := float(n) / sr
+	horn_t = maxf(0.0, horn_t - dt)
+	door_t = maxf(0.0, door_t - dt)
+	if radio_on:
+		radio_t -= dt
+		if radio_t <= 0.0:
+			radio_t = 0.35
+			note_i = (note_i + 1) % TUNE.size()
+
 func _say(t: String) -> void:
 	msg_l.text = t
 	msg_t = 3.5
@@ -1265,6 +1341,7 @@ func _trip(dt: float) -> void:
 			if d < 9.0 and abs(speed) < 9.0:
 				state = "board"
 				pax_t = 0.0
+				door_t = 0.2
 		"board":
 			status_l.text = "الراكب بيركب..."
 			pax_t += dt
@@ -1282,6 +1359,7 @@ func _trip(dt: float) -> void:
 			if d2 < 9.0 and abs(speed) < 9.0:
 				state = "unboard"
 				pax_t = 0.0
+				door_t = 0.2
 				pax.position = car.position + Vector3(pick_side * 1.7, 0, 0)
 				pax.visible = true
 		"unboard":
@@ -1369,6 +1447,7 @@ func _physics_process(dt: float) -> void:
 
 var _fr := 0
 func _process(_d: float) -> void:
+	_audio_fill()
 	if OS.get_cmdline_user_args().has("shot"):
 		_fr += 1
 		if _fr == 4 and state == "wait":
