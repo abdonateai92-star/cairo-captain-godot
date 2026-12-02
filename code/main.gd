@@ -20,6 +20,11 @@ var area_l: Label
 var status_l: Label
 var req_l: Label
 var offer_l: Label
+var nm_l: Label
+var pk_l: Label
+var dr_l: Label
+var st_l: Label
+const PAX_NAMES := ["أحمد", "محمد", "منى", "سارة", "يوسف", "هدى", "كريم", "نور", "ياسمين", "عمر"]
 var base_fare := 0
 var offer := 0
 var panel: PanelContainer
@@ -60,6 +65,12 @@ var goal := 50000
 var xp := 0
 var ups := {}
 var hub: Control
+var rig: Node3D
+var rig_pivot: Node3D
+var rig_wheel: Node3D
+var rig_hands: Array = []
+var rig_arms: Array = []
+var rig_speed: Label3D
 var cockpit := false
 var dash: ColorRect
 var hub_content: Control
@@ -184,6 +195,34 @@ class MiniMap extends Control:
 		draw_circle(Vector2(mid + main.car.position.x * 2.2, py), 5.0, Color(0.35, 0.75, 1.0))
 const AREAS := ["الزمالك", "وسط البلد", "جاردن سيتي", "مدينة نصر", "المعادي", "مصر الجديدة", "التجمع الخامس", "الدقي", "المهندسين", "6 أكتوبر", "العباسية", "شبرا"]
 
+class Ico extends Control:
+	var btn: Button
+	var kind := ""
+	func _process(_d: float) -> void:
+		queue_redraw()
+	func _draw() -> void:
+		var c := size / 2.0
+		var w := Color(1, 1, 1, 0.95)
+		if kind == "day":
+			var col := Color(1.0, 0.82, 0.25)
+			draw_circle(c, 9.0, col)
+			for i in 8:
+				var a := float(i) * TAU / 8.0
+				draw_line(c + Vector2(cos(a), sin(a)) * 14.0, c + Vector2(cos(a), sin(a)) * 20.0, col, 3.0)
+		elif kind == "radio":
+			draw_rect(Rect2(c + Vector2(-16, -6), Vector2(9, 12)), w)
+			draw_colored_polygon(PackedVector2Array([c + Vector2(-8, -6), c + Vector2(2, -15), c + Vector2(2, 15), c + Vector2(-8, 6)]), w)
+			draw_arc(c + Vector2(2, 0), 8.0, -0.9, 0.9, 12, w, 3.0)
+			draw_arc(c + Vector2(2, 0), 15.0, -0.9, 0.9, 12, w, 3.0)
+		elif kind == "menu":
+			for i in 2:
+				for j in 2:
+					draw_rect(Rect2(c + Vector2(-16.0 + float(i) * 18.0, -16.0 + float(j) * 18.0), Vector2(14, 14)), w)
+		else:
+			draw_rect(Rect2(c + Vector2(-18, -10), Vector2(36, 24)), w, false, 3.0)
+			draw_rect(Rect2(c + Vector2(-8, -16), Vector2(16, 6)), w)
+			draw_circle(c + Vector2(0, 2), 7.0, w)
+
 class Ctl extends Control:
 	var main: Node
 	var kind := ""
@@ -256,6 +295,7 @@ func _ready() -> void:
 	_mk_pax()
 	_audio_init()
 	_style_hud()
+	_build_rig()
 	if not OS.get_cmdline_user_args().has("shot"):
 		_load_game()
 	print("ready ", Time.get_ticks_msec())
@@ -398,41 +438,77 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
+const BUILD := "b20"
+const PPL := ["casual_male", "casual2_male", "casual3_male", "suit_male", "worker_male", "casual_female", "casual2_female", "casual3_female", "old_classy_male"]
+
+func _person(nm: String, anim: String) -> Node3D:
+	var ps = load("res://assets/ppl/%s.glb" % nm)
+	var n := Node3D.new()
+	if ps == null:
+		return n
+	var m: Node3D = ps.instantiate()
+	m.scale = Vector3(0.95, 0.95, 0.95)
+	n.add_child(m)
+	_tint_person(m)
+	var ap := _find_ap(m)
+	if ap != null:
+		var an: Animation = ap.get_animation(anim)
+		if an != null:
+			an.loop_mode = Animation.LOOP_LINEAR
+		ap.play(anim)
+		ap.speed_scale = 0.9 + rng.randf() * 0.3
+	return n
+
+const SKINS := [Color(0.82, 0.6, 0.44), Color(0.7, 0.5, 0.35), Color(0.6, 0.42, 0.3), Color(0.88, 0.68, 0.52)]
+const SHIRTS := [Color(0.85, 0.85, 0.82), Color(0.2, 0.35, 0.6), Color(0.65, 0.2, 0.2), Color(0.25, 0.5, 0.35), Color(0.85, 0.7, 0.3), Color(0.35, 0.3, 0.45), Color(0.9, 0.9, 0.9), Color(0.55, 0.4, 0.28)]
+
+func _tint_person(n: Node) -> void:
+	if n is MeshInstance3D:
+		var mi := n as MeshInstance3D
+		var skin: Color = SKINS[rng.randi() % SKINS.size()]
+		var shirt: Color = SHIRTS[rng.randi() % SHIRTS.size()]
+		for i in mi.mesh.get_surface_count():
+			var mat := mi.mesh.surface_get_material(i)
+			if mat is StandardMaterial3D:
+				var nm: String = mat.resource_name
+				var m2 := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+				if nm == "Skin":
+					m2.albedo_color = skin
+				elif nm == "Shirt":
+					m2.albedo_color = shirt
+				elif nm == "Pants":
+					m2.albedo_color = Color(0.16, 0.17, 0.22)
+				elif nm == "Face":
+					m2.albedo_color = Color(0.12, 0.1, 0.1)
+				elif nm == "Hair":
+					m2.albedo_color = Color(0.08, 0.06, 0.05)
+				mi.set_surface_override_material(i, m2)
+	for c in n.get_children():
+		_tint_person(c)
+
+func _find_ap(n: Node) -> AnimationPlayer:
+	if n is AnimationPlayer:
+		return n
+	for c in n.get_children():
+		var r := _find_ap(c)
+		if r != null:
+			return r
+	return null
+
 func _peds_init() -> void:
-	var skin := StandardMaterial3D.new()
-	skin.albedo_color = Color(0.85, 0.65, 0.5)
-	for i in 16:
-		var n := Node3D.new()
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color.from_hsv(rng.randf(), 0.5, 0.75)
-		var body := MeshInstance3D.new()
-		var cm := CapsuleMesh.new()
-		cm.radius = 0.22
-		cm.height = 1.5
-		cm.material = mat
-		body.mesh = cm
-		body.position.y = 0.85
-		n.add_child(body)
-		var head := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = 0.16
-		sm.height = 0.32
-		sm.material = skin
-		head.mesh = sm
-		head.position.y = 1.75
-		n.add_child(head)
+	for i in 18:
+		var n := _person(PPL[i % PPL.size()], "Walk")
 		var side := 1.0 if i % 2 == 0 else -1.0
 		n.position = Vector3(side * (ROAD_W / 2 + 1.6), 0.0, rng.randf_range(-LEN + 40.0, 60.0))
 		add_child(n)
-		peds.append({"n": n, "v": rng.randf_range(0.8, 1.6) * (1.0 if rng.randf() < 0.5 else -1.0), "t": rng.randf() * 6.0})
+		peds.append({"n": n, "v": rng.randf_range(0.8, 1.3) * (1.0 if rng.randf() < 0.5 else -1.0), "t": rng.randf() * 6.0})
 
 func _peds_step(dt: float) -> void:
 	for p in peds:
 		var n: Node3D = p["n"]
 		p["t"] = float(p["t"]) + dt
 		n.position.z += float(p["v"]) * dt
-		n.position.y = abs(sin(float(p["t"]) * 7.0)) * 0.06
-		n.rotation.y = 0.0 if float(p["v"]) < 0.0 else PI
+		n.rotation.y = PI if float(p["v"]) < 0.0 else 0.0
 		if n.position.z > 70.0:
 			n.position.z = -LEN + 40.0
 		elif n.position.z < -LEN + 30.0:
@@ -1036,70 +1112,88 @@ func _ui() -> void:
 	repair_b.visible = false
 	cl.add_child(repair_b)
 	panel = PanelContainer.new()
-	panel.position = Vector2(860, 20)
-	panel.custom_minimum_size = Vector2(390, 0)
+	panel.position = Vector2(905, 20)
+	panel.custom_minimum_size = Vector2(340, 0)
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.06, 0.07, 0.1, 0.96)
-	sb.border_color = Color(0.25, 0.27, 0.32)
-	sb.set_border_width_all(6)
-	sb.set_corner_radius_all(34)
-	sb.content_margin_left = 18
-	sb.content_margin_right = 18
-	sb.content_margin_top = 22
-	sb.content_margin_bottom = 18
+	sb.bg_color = Color(0.05, 0.06, 0.09, 0.98)
+	sb.border_color = Color(0.32, 0.34, 0.4)
+	sb.set_border_width_all(5)
+	sb.set_corner_radius_all(38)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 14
+	sb.content_margin_bottom = 14
 	panel.add_theme_stylebox_override("panel", sb)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
+	vb.add_theme_constant_override("separation", 7)
 	panel.add_child(vb)
-	req_l = Label.new()
-	req_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	req_l.custom_minimum_size = Vector2(350, 0)
-	req_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	req_l.add_theme_font_size_override("font_size", 24)
+	var sbar := HBoxContainer.new()
+	vb.add_child(sbar)
+	var ol := _mk_label("● متصل", 15, Color(0.3, 0.9, 0.5), HORIZONTAL_ALIGNMENT_LEFT)
+	ol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sbar.add_child(ol)
+	sbar.add_child(_mk_label("كابتن القاهرة", 15, Color(0.7, 0.75, 0.85), HORIZONTAL_ALIGNMENT_RIGHT))
+	req_l = _mk_label("طلب رحلة جديد", 26, Color(1.0, 0.82, 0.25), HORIZONTAL_ALIGNMENT_CENTER)
 	vb.add_child(req_l)
+	var prow := HBoxContainer.new()
+	prow.add_theme_constant_override("separation", 10)
+	prow.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_child(prow)
+	var av := Panel.new()
+	av.custom_minimum_size = Vector2(46, 46)
+	av.add_theme_stylebox_override("panel", _card_style(Color(0.25, 0.45, 0.8), Color(0.6, 0.75, 1.0), 23, 2))
+	prow.add_child(av)
+	nm_l = _mk_label("", 22, Color(1, 1, 1), HORIZONTAL_ALIGNMENT_CENTER)
+	prow.add_child(nm_l)
+	var rcard := PanelContainer.new()
+	rcard.add_theme_stylebox_override("panel", _card_style(Color(0.1, 0.12, 0.18), Color(0.25, 0.3, 0.42), 16, 2))
+	vb.add_child(rcard)
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 6)
+	rcard.add_child(rv)
+	pk_l = _mk_label("", 20, Color(0.55, 1.0, 0.65), HORIZONTAL_ALIGNMENT_LEFT)
+	rv.add_child(pk_l)
+	dr_l = _mk_label("", 20, Color(1.0, 0.5, 0.45), HORIZONTAL_ALIGNMENT_LEFT)
+	rv.add_child(dr_l)
+	st_l = _mk_label("", 17, Color(0.7, 0.75, 0.85), HORIZONTAL_ALIGNMENT_CENTER)
+	vb.add_child(st_l)
 	var pr := HBoxContainer.new()
 	pr.alignment = BoxContainer.ALIGNMENT_CENTER
+	pr.add_theme_constant_override("separation", 8)
 	vb.add_child(pr)
 	var bm := Button.new()
 	bm.text = "−"
-	bm.custom_minimum_size = Vector2(80, 64)
-	bm.add_theme_font_size_override("font_size", 40)
+	bm.custom_minimum_size = Vector2(64, 56)
 	bm.pressed.connect(func(): _bump(-10))
 	pr.add_child(bm)
+	_skin_btn(bm, Color(0.7, 0.25, 0.2), 36)
 	offer_l = Label.new()
-	offer_l.custom_minimum_size = Vector2(170, 0)
+	offer_l.custom_minimum_size = Vector2(150, 0)
 	offer_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	offer_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	offer_l.add_theme_font_size_override("font_size", 38)
+	offer_l.add_theme_font_size_override("font_size", 34)
 	offer_l.add_theme_color_override("font_color", Color(0.3, 1.0, 0.5))
 	pr.add_child(offer_l)
 	var bp := Button.new()
 	bp.text = "+"
-	bp.custom_minimum_size = Vector2(80, 64)
-	bp.add_theme_font_size_override("font_size", 40)
+	bp.custom_minimum_size = Vector2(64, 56)
 	bp.pressed.connect(func(): _bump(10))
 	pr.add_child(bp)
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 10)
-	vb.add_child(hb)
+	_skin_btn(bp, Color(0.2, 0.6, 0.3), 36)
 	var ba := Button.new()
-	ba.text = "اعرض السعر"
-	ba.add_theme_font_size_override("font_size", 26)
-	ba.custom_minimum_size = Vector2(190, 62)
+	ba.text = "اقبل الرحلة"
+	ba.custom_minimum_size = Vector2(0, 58)
 	ba.pressed.connect(_accept)
-	hb.add_child(ba)
+	vb.add_child(ba)
+	_skin_btn(ba, Color(0.15, 0.65, 0.35), 26)
 	var br := Button.new()
 	br.text = "رفض"
-	br.add_theme_font_size_override("font_size", 26)
-	br.custom_minimum_size = Vector2(150, 62)
+	br.custom_minimum_size = Vector2(0, 42)
 	br.pressed.connect(_decline)
-	hb.add_child(br)
+	vb.add_child(br)
+	_skin_btn(br, Color(0.28, 0.3, 0.38), 20)
 	cl.add_child(panel)
 	panel.visible = false
-	_skin_btn(bm, Color(0.7, 0.25, 0.2), 40)
-	_skin_btn(bp, Color(0.2, 0.6, 0.3), 40)
-	_skin_btn(ba, Color(0.2, 0.55, 0.9), 26)
-	_skin_btn(br, Color(0.4, 0.42, 0.5), 26)
 	ctl_nodes = []
 	var cw := Ctl.new()
 	cw.main = self
@@ -1142,6 +1236,16 @@ func _ui() -> void:
 	cl.add_child(dash)
 	cl.move_child(dash, 0)
 	_build_hub(cl)
+	_icon_bar(cl)
+	var bl := Label.new()
+	bl.text = "build " + BUILD
+	bl.position = Vector2(560, 692)
+	bl.size = Vector2(160, 24)
+	bl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bl.add_theme_font_size_override("font_size", 16)
+	bl.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
+	bl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cl.add_child(bl)
 
 func _outline(l: Label) -> void:
 	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 1))
@@ -1437,6 +1541,149 @@ func _style_hud() -> void:
 					elif t.begins_with("ورشة"):
 						_skin_btn(b, Color(0.75, 0.25, 0.2), 30)
 
+func _icon_bar(cl: CanvasLayer) -> void:
+	var order := {"نهار دائم": "day", "راديو": "radio", "القائمة": "menu", "كاميرا": "cam"}
+	var i := 0
+	for nm in ["نهار دائم", "راديو", "كاميرا", "القائمة"]:
+		for b in cl.get_children():
+			if b is Button and b.text == nm:
+				var k: String = order[nm]
+				b.text = ""
+				b.position = Vector2(30.0 + float(i) * 76.0, 168.0)
+				b.size = Vector2(64, 64)
+				b.custom_minimum_size = Vector2(64, 64)
+				var base := Color(0.1, 0.12, 0.18, 0.88)
+				b.add_theme_stylebox_override("normal", _card_style(base, Color(0.45, 0.5, 0.62, 0.9), 32, 2))
+				b.add_theme_stylebox_override("hover", _card_style(base, Color(0.45, 0.5, 0.62, 0.9), 32, 2))
+				var acc := Color(0.2, 0.45, 0.85, 0.95)
+				b.add_theme_stylebox_override("pressed", _card_style(acc, Color(1, 1, 1, 0.9), 32, 2))
+				var ic := Ico.new()
+				ic.kind = k
+				ic.btn = b
+				ic.size = Vector2(64, 64)
+				ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				b.add_child(ic)
+				i += 1
+
+func _build_rig() -> void:
+	rig = Node3D.new()
+	rig.visible = false
+	cam.add_child(rig)
+	cam.near = 0.05
+	var dm := StandardMaterial3D.new()
+	dm.albedo_color = Color(0.07, 0.07, 0.09)
+	dm.roughness = 1.0
+	dm.metallic_specular = 0.0
+	var dash := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(2.2, 0.3, 0.5)
+	bm.material = dm
+	dash.mesh = bm
+	dash.position = Vector3(0, -0.72, -1.05)
+	rig.add_child(dash)
+	var hood := MeshInstance3D.new()
+	var hm := BoxMesh.new()
+	hm.size = Vector3(1.9, 0.05, 1.2)
+	hm.material = dm
+	hood.mesh = hm
+	hood.position = Vector3(0, -1.3, -1.0)
+	rig.add_child(hood)
+	var clust := MeshInstance3D.new()
+	var cm := BoxMesh.new()
+	cm.size = Vector3(0.36, 0.12, 0.03)
+	var cmat := StandardMaterial3D.new()
+	cmat.albedo_color = Color(0.02, 0.05, 0.06)
+	cmat.emission_enabled = true
+	cmat.emission = Color(0.05, 0.3, 0.35)
+	cm.material = cmat
+	clust.mesh = cm
+	clust.position = Vector3(0, -0.49, -1.0)
+	clust.rotation_degrees.x = 20.0
+	rig.add_child(clust)
+	rig_speed = Label3D.new()
+	rig_speed.pixel_size = 0.0005
+	rig_speed.font_size = 96
+	rig_speed.modulate = Color(0.5, 1.0, 0.9)
+	rig_speed.position = Vector3(0, -0.49, -0.98)
+	rig_speed.rotation_degrees.x = 20.0
+	rig_speed.no_depth_test = true
+	rig.add_child(rig_speed)
+	rig_pivot = Node3D.new()
+	rig_pivot.position = Vector3(0, -0.3, -0.62)
+	rig_pivot.rotation_degrees.x = -66.0
+	rig.add_child(rig_pivot)
+	rig_wheel = Node3D.new()
+	rig_pivot.add_child(rig_wheel)
+	var wm := StandardMaterial3D.new()
+	wm.albedo_color = Color(0.05, 0.05, 0.06)
+	wm.roughness = 0.5
+	var tor := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.18
+	tm.outer_radius = 0.22
+	tm.material = wm
+	tor.mesh = tm
+	rig_wheel.add_child(tor)
+	for a in [0.0, 2.1, 4.19]:
+		var sp := MeshInstance3D.new()
+		var sb := BoxMesh.new()
+		sb.size = Vector3(0.18, 0.02, 0.035)
+		sb.material = wm
+		sp.mesh = sb
+		sp.position = Vector3(cos(a) * 0.09, 0, sin(a) * 0.09)
+		sp.rotation.y = -a
+		rig_wheel.add_child(sp)
+	var hub3 := MeshInstance3D.new()
+	var hs := CylinderMesh.new()
+	hs.top_radius = 0.06
+	hs.bottom_radius = 0.06
+	hs.height = 0.03
+	hs.material = wm
+	hub3.mesh = hs
+	rig_wheel.add_child(hub3)
+	var skin := StandardMaterial3D.new()
+	skin.albedo_color = Color(0.78, 0.58, 0.42)
+	var sleeve := StandardMaterial3D.new()
+	sleeve.albedo_color = Color(0.22, 0.33, 0.55)
+	for sx in [-1.0, 1.0]:
+		var h := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.05
+		sm.height = 0.09
+		sm.material = skin
+		h.mesh = sm
+		h.position = Vector3(sx * 0.2, 0.02, 0.0)
+		rig_wheel.add_child(h)
+		rig_hands.append(h)
+		var arm := MeshInstance3D.new()
+		var cy := CylinderMesh.new()
+		cy.top_radius = 0.042
+		cy.bottom_radius = 0.05
+		cy.height = 1.0
+		cy.material = sleeve
+		arm.mesh = cy
+		rig.add_child(arm)
+		rig_arms.append(arm)
+
+func _rig_update() -> void:
+	rig_wheel.rotation.y = wheel_rot
+	rig_speed.text = "%d" % int(abs(speed) * 3.6)
+	for i in 2:
+		var h: Node3D = rig_hands[i]
+		var hp: Vector3 = rig_pivot.transform * (rig_wheel.transform * h.position)
+		var sx := -1.0 if i == 0 else 1.0
+		var sh := Vector3(sx * 0.32, -0.75, 0.15)
+		var arm: MeshInstance3D = rig_arms[i]
+		var d := hp - sh
+		(arm.mesh as CylinderMesh).height = d.length()
+		arm.position = (hp + sh) / 2.0
+		var up := d.normalized()
+		var rgt := up.cross(Vector3.FORWARD).normalized()
+		if rgt.length() < 0.1:
+			rgt = Vector3.RIGHT
+		var fw := rgt.cross(up).normalized()
+		arm.basis = Basis(rgt, up, fw)
+
 func _card_style(bg: Color, border: Color, radius: int, bw: int) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
@@ -1568,7 +1815,9 @@ func _set_car_vis(n: Node, v: bool) -> void:
 func _toggle_cam() -> void:
 	cockpit = not cockpit
 	_set_car_vis(car, not cockpit)
-	dash.visible = cockpit
+	dash.visible = false
+	rig.visible = cockpit
+	ctl_nodes[0].modulate.a = 0.3 if cockpit else 1.0
 	cam.fov = 85.0 if cockpit else 62.0
 
 func _hub_set(t: String) -> void:
@@ -1946,41 +2195,13 @@ func _area(z: float) -> String:
 	return AREAS[i]
 
 func _mk_pax() -> void:
-	pax = Node3D.new()
 	pax_shirt = StandardMaterial3D.new()
-	pax_shirt.albedo_color = Color(0.2, 0.4, 0.8)
-	var body := MeshInstance3D.new()
-	var cm := CapsuleMesh.new()
-	cm.radius = 0.22
-	cm.height = 1.0
-	cm.material = pax_shirt
-	body.mesh = cm
-	body.position.y = 1.0
-	pax.add_child(body)
-	var head := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.16
-	sm.height = 0.32
-	var skin := StandardMaterial3D.new()
-	skin.albedo_color = Color(0.85, 0.65, 0.5)
-	sm.material = skin
-	head.mesh = sm
-	head.position.y = 1.62
-	pax.add_child(head)
-	var legs := MeshInstance3D.new()
-	var lm := BoxMesh.new()
-	lm.size = Vector3(0.3, 0.7, 0.25)
-	var pants := StandardMaterial3D.new()
-	pants.albedo_color = Color(0.15, 0.15, 0.2)
-	lm.material = pants
-	legs.mesh = lm
-	legs.position.y = 0.35
-	pax.add_child(legs)
+	pax = _person("casual2_male", "Walk")
 	pax.visible = false
 	add_child(pax)
 
 func _walk_pax(from: Vector3, to: Vector3, a: float) -> void:
-	pax.position = from.lerp(to, a) + Vector3(0, abs(sin(pax_t * 12.0)) * 0.09, 0)
+	pax.position = from.lerp(to, a)
 	if (to - from).length() > 0.1:
 		var d := (to - from).normalized()
 		pax.rotation.y = atan2(d.x, d.z)
@@ -2016,7 +2237,10 @@ func _offer() -> void:
 	base_fare = int(25.0 + d * 0.45)
 	offer = base_fare
 	fare = base_fare
-	req_l.text = "طلب جديد\nمن %s\nإلى %s\nالمسافة %d م · السعر المقترح %d" % [_area(pick_z), _area(drop_z), int(d), base_fare]
+	nm_l.text = "%s   ★ %.1f" % [PAX_NAMES[rng.randi() % PAX_NAMES.size()], 4.2 + rng.randf() * 0.8]
+	pk_l.text = "●  من: %s" % _area(pick_z)
+	dr_l.text = "●  إلى: %s" % _area(drop_z)
+	st_l.text = "%d م · حوالي %d دقيقة · السعر المقترح %d" % [int(d), maxi(1, int(d / 220.0)), base_fare]
 	offer_l.text = "%d جنيه" % offer
 	panel.visible = true
 	panel.position.y = 760.0
@@ -2134,6 +2358,9 @@ func _trip(dt: float) -> void:
 func _shot_setup() -> void:
 	tod = 0.75
 	weather = 1
+	if OS.get_cmdline_user_args().has("day"):
+		tod = 0.4
+		weather = 0
 	weather_t = 999.0
 	car.position.z = -10.0
 	wallet = 1240
@@ -2147,6 +2374,13 @@ func _shot_setup() -> void:
 	ach["t10"] = true
 	_update_fam()
 	var ua := OS.get_cmdline_user_args()
+	if ua.has("ppl"):
+		for i in 6:
+			var pn: Node3D = peds[i]["n"]
+			pn.position = Vector3((ROAD_W / 2 + 1.6) * (1.0 if i % 2 == 0 else -1.0) * 0.8, 0, car.position.z - 9.0 - float(i) * 2.2)
+	if ua.has("offer"):
+		_offer()
+		panel.position.y = 20.0
 	if ua.has("cock"):
 		_toggle_cam()
 	if ua.has("hubg"):
@@ -2192,6 +2426,7 @@ func _physics_process(dt: float) -> void:
 	car.position.x = clampf(car.position.x, -ROAD_W / 2 + 1.2, ROAD_W / 2 - 1.2)
 	car.rotation.y = yaw
 	if cockpit:
+		_rig_update()
 		var rt := Vector3(cos(yaw), 0, -sin(yaw))
 		cam.position = car.position - rt * 0.45 + Vector3(0, 1.3, 0) + fwd * 0.3
 		cam.look_at(cam.position + fwd * 10.0 + rt * steer * 1.5 + Vector3(0, -0.15, 0))
@@ -2230,9 +2465,9 @@ func _process(_d: float) -> void:
 	_audio_fill()
 	if OS.get_cmdline_user_args().has("shot"):
 		_fr += 1
-		if _fr == 4 and state == "wait":
+		if _fr == 4 and state == "wait" and not OS.get_cmdline_user_args().has("offer"):
 			_offer()
-		if _fr == 5:
+		if _fr == 5 and not OS.get_cmdline_user_args().has("offer"):
 			pick_z = car.position.z - 30.0
 			_accept()
 		if _fr == 2:
