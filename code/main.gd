@@ -63,6 +63,23 @@ var goal_b: ProgressBar
 var goal_l: Label
 const RENT := 100
 const FOOD := 60
+const CARS := {
+	"q_taxi": {"name": "فيرونا تاكسي", "price": 15000, "top": 30.0, "acc": 11.0},
+	"q_car": {"name": "لانوس سيدان", "price": 26000, "top": 33.0, "acc": 12.5},
+	"q_car2": {"name": "بي إم دبليو", "price": 48000, "top": 36.0, "acc": 13.5},
+	"q_sport": {"name": "عربية سبورت", "price": 85000, "top": 44.0, "acc": 17.0},
+	"q_suv": {"name": "SUV حديثة", "price": 62000, "top": 38.0, "acc": 14.0},
+}
+const CAR_ORDER := ["q_taxi", "q_car", "q_car2", "q_suv", "q_sport"]
+var cars_owned := ["q_suv"]
+var car_id := "q_suv"
+var car_model: Node3D
+var top_speed := 38.0
+var accel := 14.0
+var debt_left := 0
+var debt_daily := 0
+var gar_panel: PanelContainer
+var gar_vb: VBoxContainer
 var pax: Node3D
 var pax_shirt: StandardMaterial3D
 var pick_side := 1.0
@@ -638,6 +655,7 @@ func _car() -> void:
 	_fix(m)
 	_paint(m)
 	car.add_child(m)
+	car_model = m
 	car.position = Vector3(3.5, 0, 80)
 	cam = Camera3D.new()
 	cam.fov = 62
@@ -696,10 +714,17 @@ func _ui() -> void:
 	fb.position = Vector2(30, 240)
 	fb.size = Vector2(220, 56)
 	fb.add_theme_font_size_override("font_size", 22)
-	fb.pressed.connect(func(): fam_panel.visible = not fam_panel.visible)
+	fb.pressed.connect(func(): fam_panel.visible = not fam_panel.visible; gar_panel.visible = false)
 	cl.add_child(fb)
+	var gb := Button.new()
+	gb.text = "الجراج"
+	gb.position = Vector2(30, 310)
+	gb.size = Vector2(220, 56)
+	gb.add_theme_font_size_override("font_size", 22)
+	gb.pressed.connect(_toggle_garage)
+	cl.add_child(gb)
 	fam_panel = PanelContainer.new()
-	fam_panel.position = Vector2(30, 308)
+	fam_panel.position = Vector2(270, 160)
 	fam_panel.custom_minimum_size = Vector2(370, 0)
 	var fsb := StyleBoxFlat.new()
 	fsb.bg_color = Color(0.06, 0.07, 0.1, 0.92)
@@ -725,6 +750,15 @@ func _ui() -> void:
 	vbf.add_child(send_b)
 	fam_panel.visible = false
 	cl.add_child(fam_panel)
+	gar_panel = PanelContainer.new()
+	gar_panel.position = Vector2(270, 160)
+	gar_panel.custom_minimum_size = Vector2(560, 0)
+	gar_panel.add_theme_stylebox_override("panel", fsb)
+	gar_vb = VBoxContainer.new()
+	gar_vb.add_theme_constant_override("separation", 6)
+	gar_panel.add_child(gar_vb)
+	gar_panel.visible = false
+	cl.add_child(gar_panel)
 	goal_l = Label.new()
 	goal_l.position = Vector2(340, 470)
 	goal_l.add_theme_font_size_override("font_size", 22)
@@ -953,10 +987,15 @@ func _new_day() -> void:
 	var cost := RENT + FOOD
 	wallet -= cost
 	happiness = maxi(0, happiness - 15)
+	var msg := "يوم %d: إيجار وأكل -%d جنيه" % [day, cost]
+	if debt_left > 0:
+		var p := mini(debt_daily, debt_left)
+		debt_left -= p
+		wallet -= p
+		msg += " · قسط العربية -%d (باقي %d)" % [p, debt_left]
 	if wallet < 0:
-		_say("يوم %d: إيجار وأكل -%d · عليك ديون!" % [day, cost])
-	else:
-		_say("يوم %d: إيجار وأكل -%d جنيه" % [day, cost])
+		msg += " · عليك ديون!"
+	_say(msg)
 	if happiness < 30:
 		status_l.text = "العيلة زعلانة، ابعت فلوس"
 
@@ -981,6 +1020,84 @@ func _update_fam() -> void:
 	goal_l.text = "هدف الشقة: %d / %d جنيه" % [maxi(wallet, 0), goal]
 	goal_b.max_value = goal
 	goal_b.value = clampi(wallet, 0, goal)
+
+func _toggle_garage() -> void:
+	gar_panel.visible = not gar_panel.visible
+	if gar_panel.visible:
+		fam_panel.visible = false
+		_garage_refresh()
+
+func _garage_refresh() -> void:
+	if gar_vb == null:
+		return
+	for c in gar_vb.get_children():
+		c.queue_free()
+	for id in CAR_ORDER:
+		var info: Dictionary = CARS[id]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var nl := Label.new()
+		nl.custom_minimum_size = Vector2(330, 0)
+		nl.add_theme_font_size_override("font_size", 20)
+		if id == car_id:
+			nl.text = "%s · بتسوقها" % info["name"]
+		elif id in cars_owned:
+			nl.text = "%s · عندك" % info["name"]
+		else:
+			nl.text = "%s · %d ج · %d كم/س" % [info["name"], info["price"], int(info["top"] * 3.6)]
+		row.add_child(nl)
+		if id != car_id and id in cars_owned:
+			var b1 := Button.new()
+			b1.text = "اسوق"
+			b1.pressed.connect(_select_car.bind(id))
+			row.add_child(b1)
+		elif not (id in cars_owned):
+			var b2 := Button.new()
+			b2.text = "كاش"
+			b2.pressed.connect(_buy_car.bind(id, false))
+			row.add_child(b2)
+			var b3 := Button.new()
+			b3.text = "قسط"
+			b3.pressed.connect(_buy_car.bind(id, true))
+			row.add_child(b3)
+		gar_vb.add_child(row)
+
+func _buy_car(id: String, installments: bool) -> void:
+	var info: Dictionary = CARS[id]
+	var price: int = info["price"]
+	if installments:
+		var down := int(price * 0.3)
+		if wallet < down:
+			_say("المقدم %d جنيه، مش معاك كفاية" % down)
+			return
+		wallet -= down
+		debt_left = price - down
+		debt_daily = int(ceil(float(debt_left) / 5.0))
+		_say("اشتريت %s بالتقسيط! مقدم %d" % [info["name"], down])
+	else:
+		if wallet < price:
+			_say("محتاج %d جنيه للعربية دي" % price)
+			return
+		wallet -= price
+		_say("مبروك! اشتريت %s كاش" % info["name"])
+	cars_owned.append(id)
+	_select_car(id)
+
+func _select_car(id: String) -> void:
+	car_id = id
+	top_speed = CARS[id]["top"]
+	accel = CARS[id]["acc"]
+	if car_model != null:
+		car.remove_child(car_model)
+		car_model.queue_free()
+	car_model = _load_car(id)
+	if car_model != null:
+		car_model.rotation_degrees.y = 180
+		if id == "q_suv":
+			_paint(car_model)
+		car.add_child(car_model)
+		car.move_child(car_model, 0)
+	_garage_refresh()
 
 func _say(t: String) -> void:
 	msg_l.text = t
@@ -1195,7 +1312,9 @@ func _shot_setup() -> void:
 	wallet = 1240
 	happiness = 65
 	day = 3
-	fam_panel.visible = true
+	fam_panel.visible = false
+	gar_panel.visible = true
+	_garage_refresh()
 	_update_fam()
 
 func _physics_process(dt: float) -> void:
@@ -1204,7 +1323,7 @@ func _physics_process(dt: float) -> void:
 	var g := in_gas or Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)
 	var b := in_brake or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)
 	if g:
-		speed += 14.0 * dt if speed >= 0.0 else 30.0 * dt
+		speed += accel * dt if speed >= 0.0 else 30.0 * dt
 	elif b:
 		if speed > 0.3:
 			speed -= 28.0 * dt
@@ -1214,7 +1333,7 @@ func _physics_process(dt: float) -> void:
 			speed = speed - 8.0 * dt
 	else:
 		speed = move_toward(speed, 0.0, 6.0 * dt)
-	speed = clampf(speed, -6.0, 38.0)
+	speed = clampf(speed, -6.0, top_speed)
 	if broken or fuel <= 0.0:
 		speed = move_toward(speed, 0.0, 20.0 * dt)
 	var target := (1.0 if l else 0.0) - (1.0 if r else 0.0)
