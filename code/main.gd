@@ -43,6 +43,11 @@ var ratings: Array = []
 var traffic: Array = []
 var checkpoints: Array = []
 var cp_done := {}
+const NS_X := 170.0
+var CROSS := [-190.0, -480.0]
+var drop_x := 0.0
+var trip_n := 0
+var prev_pos := Vector3.ZERO
 var lic_exp := 22
 const LIC_FEE := 600
 const LIC_DAYS := 20
@@ -283,7 +288,8 @@ func _ready() -> void:
 	get_viewport().msaa_3d = Viewport.MSAA_4X
 	get_viewport().scaling_3d_scale = 1.0
 	if OS.get_cmdline_user_args().has("shot"):
-		LEN = 160.0
+		LEN = 260.0
+		CROSS = [-60.0, -200.0]
 		RenderingServer.directional_shadow_atlas_set_size(1024, true)
 		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	print("t0 ", Time.get_ticks_msec())
@@ -291,6 +297,7 @@ func _ready() -> void:
 	_env()
 	_ground()
 	_buildings()
+	_side_streets()
 	_car()
 	_mk_marker()
 	_ui()
@@ -451,7 +458,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b23"
+const BUILD := "b24"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
@@ -805,6 +812,8 @@ func _ground() -> void:
 	var zz := 100.0
 	while zz > -LEN:
 		for s in [-1, 1]:
+			if s > 0 and _in_gap(zz, 1.6):
+				continue
 			var n: Node3D = sw.instantiate()
 			n.position = Vector3(s * (ROAD_W / 2 + 1.5), 0.0, zz)
 			n.rotation_degrees.y = 90 if s > 0 else -90
@@ -813,8 +822,9 @@ func _ground() -> void:
 		zz -= 3.0
 	# earth behind
 	var dm := StandardMaterial3D.new()
-	dm.albedo_color = Color(0.45, 0.42, 0.38)
-	_plane(400, LEN + 400, Vector3(0, -0.2, -LEN * 0.5), dm)
+	dm.albedo_color = Color(0.32, 0.3, 0.27)
+	dm.roughness = 1.0
+	_plane(700, LEN + 400, Vector3(150, -0.2, -LEN * 0.5), dm)
 
 var night_glows: Array = []
 var _signs := [
@@ -884,8 +894,22 @@ func _buildings() -> void:
 		var z := 90.0
 		while z > -LEN:
 			var i := rng.randi() % 3
-			var b: Node3D = ps[i].instantiate()
 			var w: float = widths[i]
+			if side > 0:
+				var adj := false
+				for zc0 in CROSS:
+					var zc: float = zc0
+					if z <= zc + 8.0 and z > zc - 8.0:
+						z = zc - 8.0
+						adj = true
+						break
+					if z > zc + 8.0 and z - w < zc + 8.0:
+						z -= 1.0
+						adj = true
+						break
+				if adj:
+					continue
+			var b: Node3D = ps[i].instantiate()
 			var cz := z - w * 0.5
 			b.position = Vector3(side * (ROAD_W / 2 + SW_W), 0, cz)
 			# facade faces +z in the model, depth toward -z
@@ -955,6 +979,149 @@ func _buildings() -> void:
 				rail.position = Vector3(fx - side * 1.0, by + 0.4, bz)
 				add_child(rail)
 			z -= w + 0.2
+
+func _in_gap(z: float, pad: float) -> bool:
+	for zc in CROSS:
+		if abs(z - float(zc)) < 7.0 + pad:
+			return true
+	return false
+
+func _road_mat(w: float, l: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = _tex("res://assets/tex/asphalt_02_diff.jpg")
+	m.normal_enabled = true
+	m.normal_texture = _tex("res://assets/tex/asphalt_02_nor_gl.jpg")
+	m.roughness_texture = _tex("res://assets/tex/asphalt_02_rough.jpg")
+	m.uv1_scale = Vector3(w / 4.0, l / 4.0, 1)
+	m.albedo_color = Color(0.8, 0.8, 0.82)
+	m.roughness = 0.55
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	return m
+
+func _row(base: Vector3, along: Vector3, length: float, facing: Vector3, ps: Array, widths: Array) -> void:
+	var sc := 0.0
+	var ry := rad_to_deg(atan2(facing.x, facing.z))
+	var shop_m := StandardMaterial3D.new()
+	shop_m.albedo_color = Color(1.0, 0.85, 0.6)
+	shop_m.emission_enabled = true
+	shop_m.emission = Color(1.0, 0.8, 0.5)
+	shop_m.emission_energy_multiplier = 2.5
+	shop_m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var shop_mesh := PlaneMesh.new()
+	shop_mesh.size = Vector2(4.4, 2.2)
+	while true:
+		var i := rng.randi() % 3
+		var w: float = widths[i]
+		if sc + w > length:
+			break
+		var p := base + along * (sc + w * 0.5)
+		var b: Node3D = ps[i].instantiate()
+		b.position = p
+		b.rotation_degrees.y = ry
+		b.scale = Vector3(1.0, rng.randf_range(0.85, 1.4), 1.0)
+		_fix(b)
+		add_child(b)
+		var shop := MeshInstance3D.new()
+		shop.mesh = shop_mesh
+		shop.material_override = shop_m
+		shop.position = p - facing * 0.25 + Vector3(0, 1.35, 0)
+		shop.rotation_degrees.y = ry - 90.0 + 90.0
+		add_child(shop)
+		night_glows.append(shop)
+		var lab := Label3D.new()
+		var si := rng.randi() % _signs.size()
+		lab.text = _signs[si][0]
+		lab.font_size = 64
+		lab.pixel_size = 0.010
+		var sc2: Color = _signs[si][1]
+		lab.modulate = Color.from_hsv(sc2.h, sc2.s * 0.3, 0.95)
+		lab.position = p - facing * 0.3 + Vector3(0, 3.6, 0)
+		lab.rotation_degrees.y = ry
+		add_child(lab)
+		sc += w + 0.2
+
+func _side_streets() -> void:
+	var m1 := _road_mat(ROAD_W, NS_X)
+	var m2 := _road_mat(ROAD_W, LEN)
+	var mk := StandardMaterial3D.new()
+	mk.albedo_color = Color(0.93, 0.93, 0.9)
+	mk.roughness = 0.8
+	var yl := StandardMaterial3D.new()
+	yl.albedo_color = Color(0.95, 0.75, 0.1)
+	var c0: float = CROSS[0]
+	var c1: float = CROSS[1]
+	for zc0 in CROSS:
+		var zc: float = zc0
+		var x0 := 5.0
+		var x1 := NS_X + 7.0
+		_plane(x1 - x0, ROAD_W, Vector3((x0 + x1) * 0.5, 0.02, zc), m1)
+		for dz in [-0.2, 0.2]:
+			_plane(x1 - 9.0, 0.18, Vector3((9.0 + x1) * 0.5, 0.03, zc + dz), yl)
+		for k in 9:
+			_plane(3.0, 0.6, Vector3(11.0, 0.03, zc - 6.0 + float(k) * 1.5), mk)
+		# sidewalks along the cross street
+		var sw: PackedScene = load("res://assets/kit/Sidewalk_Straight_3m.gltf")
+		var xx := 10.5
+		while xx < NS_X - 8.0:
+			for sd in [-1, 1]:
+				var n: Node3D = sw.instantiate()
+				n.position = Vector3(xx, 0.0, zc + sd * 8.5)
+				n.rotation_degrees.y = 180.0 if sd < 0 else 0.0
+				_fix(n)
+				add_child(n)
+			xx += 3.0
+	var zm := (c0 + c1) * 0.5
+	var zl := c0 - c1 + ROAD_W
+	_plane(ROAD_W, zl, Vector3(NS_X, 0.024, zm), _road_mat(ROAD_W, zl))
+	for dx in [-0.2, 0.2]:
+		_plane(0.18, zl - 14.0, Vector3(NS_X + dx, 0.034, zm), yl)
+	var sw2: PackedScene = load("res://assets/kit/Sidewalk_Straight_3m.gltf")
+	var zz := c0 - 8.0
+	while zz > c1 + 8.0:
+		for sd in [-1, 1]:
+			var n2: Node3D = sw2.instantiate()
+			n2.position = Vector3(NS_X + sd * 8.5, 0.0, zz)
+			n2.rotation_degrees.y = -90.0 if sd < 0 else 90.0
+			_fix(n2)
+			add_child(n2)
+		zz -= 3.0
+	# buildings
+	var names := ["Building_Large_2", "Building_Medium_2_001", "Building_Small_1"]
+	var ps: Array = []
+	for n in names:
+		ps.append(load("res://assets/kit/%s.gltf" % n))
+	var widths := [20.6, 15.0, 12.5]
+	for zc0 in CROSS:
+		var zc: float = zc0
+		_row(Vector3(28.0, 0, zc - 10.5), Vector3(1, 0, 0), NS_X - 56.0, Vector3(0, 0, 1), ps, widths)
+		_row(Vector3(28.0, 0, zc + 10.5), Vector3(1, 0, 0), NS_X - 56.0, Vector3(0, 0, -1), ps, widths)
+	var ln := c0 - c1 - 70.0
+	_row(Vector3(NS_X - 10.5, 0, c0 - 35.0), Vector3(0, 0, -1), ln, Vector3(1, 0, 0), ps, widths)
+	_row(Vector3(NS_X + 10.5, 0, c0 - 35.0), Vector3(0, 0, -1), ln, Vector3(-1, 0, 0), ps, widths)
+
+func _on_road(p: Vector3) -> bool:
+	if abs(p.x) <= ROAD_W / 2 - 1.2:
+		return true
+	for zc in CROSS:
+		if abs(p.z - float(zc)) <= ROAD_W / 2 - 1.2 and p.x >= -1.0 and p.x <= NS_X + ROAD_W / 2 - 1.2:
+			return true
+	if abs(p.x - NS_X) <= ROAD_W / 2 - 1.2 and p.z <= float(CROSS[0]) + 5.8 and p.z >= float(CROSS[1]) - 5.8:
+		return true
+	return false
+
+func _nav_hint() -> String:
+	var x := car.position.x
+	var z := car.position.z
+	var c0: float = CROSS[0]
+	if abs(x) < 9.0 and z > c0 + 6.0:
+		return "كمّل مستقيم. لف يمين عند أول تقاطع: %d م" % int(z - c0)
+	if abs(x) < 9.0 and z > c0 - 22.0:
+		return "لف يمين هنا ↱"
+	if abs(x) < 9.0:
+		return "فاتك التقاطع! ارجع"
+	if x < NS_X - 9.0:
+		return "كمّل لآخر الشارع ثم لف شمال ↰ : %d م" % int(NS_X - x)
+	return ""
 
 func _paint(n: Node) -> void:
 	if n is MeshInstance3D:
@@ -1381,7 +1548,7 @@ func _checkpoint_step() -> void:
 	for z in checkpoints:
 		if cp_done.has(z):
 			continue
-		if cz < z:
+		if cz < z and abs(car.position.x) < 8.0:
 			cp_done[z] = true
 			cp_stop = true
 			cp_phase = 0
@@ -2316,13 +2483,31 @@ func _mk_marker() -> void:
 
 func _offer() -> void:
 	var cz := car.position.z
-	pick_z = cz - rng.randf_range(60.0, 180.0)
-	drop_z = pick_z - rng.randf_range(150.0, 380.0)
-	if drop_z < -LEN + 30:
-		pick_z = 20.0
-		drop_z = -250.0
-		car.position.z = 70.0
-	var d := pick_z - drop_z
+	trip_n += 1
+	drop_x = 0.0
+	var d := 0.0
+	if abs(car.position.x) > 8.0:
+		car.position = Vector3(0, car.position.y, cz)
+		yaw = 0.0
+	if trip_n % 2 == 0:
+		var c0: float = CROSS[0]
+		var c1: float = CROSS[1]
+		pick_z = c0 + rng.randf_range(50.0, 110.0)
+		drop_z = rng.randf_range(c1 + 45.0, c0 - 45.0)
+		drop_x = NS_X
+		if cz < pick_z + 40.0:
+			car.position = Vector3(0, car.position.y, c0 + 180.0)
+			yaw = 0.0
+			speed = 0.0
+		d = (pick_z - c0) + NS_X + (c0 - drop_z)
+	else:
+		pick_z = cz - rng.randf_range(60.0, 180.0)
+		drop_z = pick_z - rng.randf_range(150.0, 380.0)
+		if drop_z < float(CROSS[1]) + 60.0 or drop_z < -LEN + 30:
+			pick_z = 20.0
+			drop_z = -250.0
+			car.position.z = 70.0
+		d = pick_z - drop_z
 	base_fare = int(25.0 + d * 0.45)
 	offer = base_fare
 	fare = base_fare
@@ -2409,11 +2594,17 @@ func _trip(dt: float) -> void:
 				pax.visible = false
 				state = "drop"
 				_say("الراكب ركب")
-				marker.position.z = drop_z
+				marker.position = Vector3(drop_x + 3.5, 7.0, drop_z)
 				(marker.material_override as StandardMaterial3D).emission = Color(0.2, 0.6, 1.0)
 		"drop":
 			var d2: float = abs(cz - drop_z)
+			if drop_x > 0.0:
+				d2 = Vector2(cz - drop_z, car.position.x - drop_x).length()
 			status_l.text = "وصّل الراكب: %d م" % int(d2)
+			if drop_x > 0.0:
+				var hint := _nav_hint()
+				if hint != "":
+					status_l.text = hint
 			if d2 < 9.0 and abs(speed) < 9.0:
 				state = "unboard"
 				pax_t = 0.0
@@ -2424,7 +2615,7 @@ func _trip(dt: float) -> void:
 			status_l.text = "الراكب بينزل..."
 			pax_t += dt
 			var a2 := clampf(pax_t / 1.4, 0.0, 1.0)
-			_walk_pax(car.position + Vector3(pick_side * 1.7, 0, 0), Vector3(pick_side * 8.2, 0, drop_z), a2)
+			_walk_pax(car.position + Vector3(pick_side * 1.7, 0, 0), Vector3(drop_x + pick_side * 8.2, 0, drop_z), a2)
 			if a2 >= 1.0:
 				pax.visible = false
 				var rt := clampi(5 - int(trip_damage / 12.0), 1, 5)
@@ -2478,6 +2669,35 @@ func _shot_setup() -> void:
 		cp_b1.text = "اعرض الرخصة"
 		cp_b2.text = "كمّل وهرب (غرامة 300)"
 		cp_panel.visible = true
+	if ua.has("seq"):
+		state = "drop"
+		drop_x = NS_X
+		drop_z = float(CROSS[1]) + 60.0
+		pax.visible = false
+		marker.visible = true
+		marker.position = Vector3(drop_x + 3.5, 7.0, drop_z)
+		var c0: float = CROSS[0]
+		var pp := Vector3(0, 0, c0 + 60.0)
+		var yw := 0.0
+		if ua.has("t1"):
+			pp = Vector3(1.0, 0, c0 + 2.0)
+			yw = -0.6
+		elif ua.has("t2"):
+			pp = Vector3(NS_X - 90.0, 0, c0 + 1.8)
+			yw = -PI / 2.0
+		elif ua.has("t3"):
+			pp = Vector3(NS_X - 1.8, 0, c0 - 5.0)
+			yw = 0.5
+		elif ua.has("t4"):
+			pp = Vector3(NS_X + 1.8, 0, c0 - 60.0)
+			yw = 0.0
+		car.position = pp
+		prev_pos = pp
+		yaw = yw
+		car.rotation.y = yw
+		var fw := Vector3(-sin(yw), 0, -cos(yw))
+		cam.position = pp - fw * 7.5 + Vector3(0, 2.8, 0)
+		_nav_hint()
 	if ua.has("hubg"):
 		_open_hub("garage")
 	elif ua.has("hubf"):
@@ -2523,7 +2743,17 @@ func _physics_process(dt: float) -> void:
 	yaw += steer * dt * rate * clampf(abs(speed) / 4.0, 0.0, 1.0) * sign(speed)
 	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
 	car.position += fwd * speed * dt
-	car.position.x = clampf(car.position.x, -ROAD_W / 2 + 1.2, ROAD_W / 2 - 1.2)
+	if not _on_road(car.position):
+		var tryx := Vector3(prev_pos.x, 0, car.position.z)
+		var tryz := Vector3(car.position.x, 0, prev_pos.z)
+		if _on_road(tryx):
+			car.position = Vector3(prev_pos.x, car.position.y, car.position.z)
+		elif _on_road(tryz):
+			car.position = Vector3(car.position.x, car.position.y, prev_pos.z)
+		else:
+			car.position = Vector3(prev_pos.x, car.position.y, prev_pos.z)
+		speed *= 0.85
+	prev_pos = car.position
 	car.rotation.y = yaw
 	if cockpit:
 		_rig_update()
@@ -2565,12 +2795,12 @@ func _process(_d: float) -> void:
 	_audio_fill()
 	if OS.get_cmdline_user_args().has("shot"):
 		_fr += 1
-		if _fr == 4 and state == "wait" and not OS.get_cmdline_user_args().has("offer"):
+		if _fr == 4 and state == "wait" and not OS.get_cmdline_user_args().has("offer") and not OS.get_cmdline_user_args().has("seq"):
 			_offer()
-		if _fr == 5 and not OS.get_cmdline_user_args().has("offer"):
+		if _fr == 5 and not OS.get_cmdline_user_args().has("offer") and not OS.get_cmdline_user_args().has("seq"):
 			pick_z = car.position.z - 30.0
 			_accept()
-		if _fr == 2:
+		if _fr == 2 and not OS.get_cmdline_user_args().has("seq"):
 			in_gas = true
 		if _fr == 30:
 			var img := get_viewport().get_texture().get_image()
