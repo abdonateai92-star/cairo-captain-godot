@@ -54,7 +54,51 @@ var tod_l: Label
 var head_l: SpotLight3D
 var rain: CPUParticles3D
 var day_only := false
+var pax: Node3D
+var pax_shirt: StandardMaterial3D
+var pick_side := 1.0
+var pax_t := 0.0
 const TRAFFIC_MODELS := ["q_taxi", "q_car", "q_car2", "q_sport"]
+
+class MiniMap extends Control:
+	var main: Node
+	func _process(_d: float) -> void:
+		queue_redraw()
+	func _draw() -> void:
+		if main == null or main.car == null:
+			return
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.04, 0.05, 0.08, 0.8))
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.4, 0.42, 0.5, 0.9), false, 2.0)
+		var mid := size.x / 2.0
+		draw_line(Vector2(mid, 4), Vector2(mid, size.y - 4), Color(0.55, 0.55, 0.6), 3.0)
+		var cz: float = main.car.position.z
+		var sc := 0.45
+		var py := size.y * 0.78
+		for cpz in main.checkpoints:
+			var rc: float = cz - float(cpz)
+			if rc > -30.0 and rc < 260.0:
+				var yc := clampf(py - rc * sc, 8.0, size.y - 8.0)
+				draw_rect(Rect2(Vector2(mid - 4, yc - 4), Vector2(8, 8)), Color(0.55, 0.3, 1.0))
+		for t in main.traffic:
+			var n: Node3D = t["n"]
+			var rt: float = cz - n.position.z
+			if rt > -30.0 and rt < 260.0:
+				var yt := clampf(py - rt * sc, 6.0, size.y - 6.0)
+				draw_circle(Vector2(mid + n.position.x * 2.2, yt), 3.0, Color(1.0, 0.35, 0.3))
+		var has_t := false
+		var tz := 0.0
+		if main.state == "pickup":
+			tz = main.pick_z
+			has_t = true
+		elif main.state == "drop":
+			tz = main.drop_z
+			has_t = true
+		if has_t:
+			var rg: float = cz - tz
+			var yg := clampf(py - rg * sc, 10.0, size.y - 10.0)
+			draw_circle(Vector2(mid, yg), 6.0, Color(1.0, 0.85, 0.2))
+			draw_arc(Vector2(mid, yg), 9.0, 0.0, TAU, 16, Color(1.0, 0.85, 0.2, 0.6), 2.0)
+		draw_circle(Vector2(mid + main.car.position.x * 2.2, py), 5.0, Color(0.35, 0.75, 1.0))
 const AREAS := ["الزمالك", "وسط البلد", "جاردن سيتي", "مدينة نصر", "المعادي", "مصر الجديدة", "التجمع الخامس", "الدقي", "المهندسين", "6 أكتوبر", "العباسية", "شبرا"]
 
 func _ready() -> void:
@@ -75,7 +119,10 @@ func _ready() -> void:
 	_ui()
 	_traffic_init()
 	_checkpoints_init()
+	_lamps()
+	_clutter()
 	_weather_nodes()
+	_mk_pax()
 	print("ready ", Time.get_ticks_msec())
 	if OS.get_cmdline_user_args().has("shot"):
 		_shot_setup()
@@ -127,12 +174,134 @@ func _env() -> void:
 	sun.shadow_normal_bias = 1.0
 	add_child(sun)
 
+var lamp_glows: Array = []
+func _lamps() -> void:
+	var pole_m := StandardMaterial3D.new()
+	pole_m.albedo_color = Color(0.25, 0.26, 0.28)
+	pole_m.roughness = 0.6
+	var head_m := StandardMaterial3D.new()
+	head_m.albedo_color = Color(1.0, 0.85, 0.55)
+	head_m.emission_enabled = true
+	head_m.emission = Color(1.0, 0.8, 0.5)
+	head_m.emission_energy_multiplier = 4.0
+	var grad := Gradient.new()
+	grad.set_color(0, Color(1, 0.85, 0.55, 0.55))
+	grad.set_color(1, Color(1, 0.8, 0.5, 0.0))
+	var gt := GradientTexture2D.new()
+	gt.gradient = grad
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(1.0, 0.5)
+	gt.width = 128
+	gt.height = 128
+	grad.set_color(0, Color(1, 0.85, 0.55, 0.75))
+	var pool_m := StandardMaterial3D.new()
+	pool_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pool_m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	pool_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pool_m.albedo_texture = gt
+	var zz := 60.0
+	var i := 0
+	while zz > -LEN:
+		var side := 1.0 if i % 2 == 0 else -1.0
+		var root := Node3D.new()
+		root.position = Vector3(side * (ROAD_W / 2 + 1.2), 0, zz)
+		var pole := MeshInstance3D.new()
+		var pm := CylinderMesh.new()
+		pm.top_radius = 0.09
+		pm.bottom_radius = 0.12
+		pm.height = 6.4
+		pm.material = pole_m
+		pole.mesh = pm
+		pole.position.y = 3.2
+		root.add_child(pole)
+		var arm := MeshInstance3D.new()
+		var am := BoxMesh.new()
+		am.size = Vector3(1.6, 0.12, 0.12)
+		am.material = pole_m
+		arm.mesh = am
+		arm.position = Vector3(-side * 0.7, 6.3, 0)
+		root.add_child(arm)
+		var head := MeshInstance3D.new()
+		var hm := BoxMesh.new()
+		hm.size = Vector3(0.7, 0.16, 0.3)
+		hm.material = head_m
+		head.mesh = hm
+		head.position = Vector3(-side * 1.35, 6.2, 0)
+		root.add_child(head)
+		var pool := MeshInstance3D.new()
+		var pl := PlaneMesh.new()
+		pl.size = Vector2(12, 12)
+		pl.material = pool_m
+		pool.mesh = pl
+		pool.position = Vector3(-side * 1.6, 0.03, 0)
+		pool.visible = false
+		root.add_child(pool)
+		lamp_glows.append(pool)
+		if i % 3 == 0:
+			var om := OmniLight3D.new()
+			om.position = Vector3(-side * 1.35, 6.0, 0)
+			om.light_color = Color(1.0, 0.82, 0.55)
+			om.light_energy = 1.4
+			om.omni_range = 14.0
+			om.shadow_enabled = false
+			om.visible = false
+			root.add_child(om)
+			lamp_glows.append(om)
+		add_child(root)
+		zz -= 55.0
+		i += 1
+
+func _clutter() -> void:
+	var cone_m := StandardMaterial3D.new()
+	cone_m.albedo_color = Color(0.95, 0.35, 0.08)
+	cone_m.roughness = 0.6
+	var bag_m := StandardMaterial3D.new()
+	bag_m.albedo_color = Color(0.12, 0.13, 0.15)
+	bag_m.roughness = 0.95
+	var box_m := StandardMaterial3D.new()
+	box_m.albedo_color = Color(0.55, 0.42, 0.25)
+	box_m.roughness = 0.9
+	var cone_mesh := CylinderMesh.new()
+	cone_mesh.top_radius = 0.03
+	cone_mesh.bottom_radius = 0.22
+	cone_mesh.height = 0.6
+	cone_mesh.material = cone_m
+	for i in 46:
+		var kind := rng.randi_range(0, 2)
+		var mi := MeshInstance3D.new()
+		if kind == 0:
+			mi.mesh = cone_mesh
+			mi.position.y = 0.3
+		elif kind == 1:
+			var sm := SphereMesh.new()
+			sm.radius = 0.35
+			sm.height = 0.5
+			sm.material = bag_m
+			mi.mesh = sm
+			mi.position.y = 0.22
+			mi.scale = Vector3(1, 0.75, 1)
+		else:
+			var bm3 := BoxMesh.new()
+			bm3.size = Vector3(0.5, 0.4, 0.45)
+			bm3.material = box_m
+			mi.mesh = bm3
+			mi.position.y = 0.2
+			mi.rotation_degrees.y = rng.randf_range(0.0, 90.0)
+		var side2 := 1.0 if rng.randf() < 0.5 else -1.0
+		var x := side2 * (ROAD_W / 2 + rng.randf_range(0.6, 2.4))
+		if rng.randf() < 0.18:
+			x = side2 * rng.randf_range(ROAD_W / 2 - 2.0, ROAD_W / 2 - 0.7)
+		mi.position.x = x
+		mi.position.z = rng.randf_range(-LEN + 40.0, 60.0)
+		add_child(mi)
+
 func _weather_nodes() -> void:
 	head_l = SpotLight3D.new()
 	head_l.position = Vector3(0, 1.1, -2.2)
 	head_l.spot_range = 42.0
-	head_l.spot_angle = 32.0
-	head_l.light_energy = 6.0
+	head_l.spot_angle = 38.0
+	head_l.light_energy = 9.0
 	head_l.light_color = Color(1.0, 0.95, 0.8)
 	head_l.shadow_enabled = false
 	head_l.visible = false
@@ -211,6 +380,10 @@ func _daynight(dt: float) -> void:
 	var night := dl < 0.35
 	head_l.visible = night
 	(car.get_node("tail_l") as OmniLight3D).visible = night
+	for g in lamp_glows:
+		g.visible = night
+	for g2 in night_glows:
+		g2.visible = night
 	rain.emitting = w_eff == 1
 	var hh := int(tod * 24.0) % 24
 	tod_l.text = "%02d:00  %s" % [hh, ["صاف", "مطر", "شبورة"][w_eff]]
@@ -256,6 +429,9 @@ func _ground() -> void:
 	m.roughness_texture = _tex("res://assets/tex/asphalt_02_rough.jpg")
 	m.uv1_scale = Vector3(ROAD_W / 4.0, LEN / 4.0, 1)
 	m.albedo_color = Color(0.8, 0.8, 0.82)
+	m.roughness = 0.55
+	m.metallic = 0.12
+	m.metallic_specular = 0.7
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_plane(ROAD_W, LEN + 200, Vector3(0, 0, -LEN * 0.5 + 100), m)
 	# lane markings
@@ -290,12 +466,68 @@ func _ground() -> void:
 	dm.albedo_color = Color(0.45, 0.42, 0.38)
 	_plane(400, LEN + 400, Vector3(0, -0.2, -LEN * 0.5), dm)
 
+var night_glows: Array = []
+var _signs := [
+	["كشري التحرير", Color(0.75, 0.12, 0.1)],
+	["صيدلية", Color(0.05, 0.5, 0.25)],
+	["مقهى", Color(0.45, 0.25, 0.1)],
+	["سوبر ماركت", Color(0.1, 0.35, 0.8)],
+	["موبايل شوب", Color(0.6, 0.1, 0.6)],
+	["فرن بلدي", Color(0.8, 0.55, 0.1)],
+	["عصير قصب", Color(0.1, 0.6, 0.55)],
+	["كوافير", Color(0.85, 0.4, 0.55)],
+	["بقالة", Color(0.35, 0.55, 0.1)],
+	["مطعم", Color(0.7, 0.2, 0.15)]]
+var _awn_cols := [Color(0.8, 0.15, 0.12), Color(0.1, 0.45, 0.25), Color(0.12, 0.3, 0.75), Color(0.85, 0.65, 0.1), Color(0.5, 0.2, 0.5)]
+
 func _buildings() -> void:
 	var names := ["Building_Large_2", "Building_Medium_2_001", "Building_Small_1"]
 	var ps: Array = []
 	for n in names:
 		ps.append(load("res://assets/kit/%s.gltf" % n))
 	var widths := [20.6, 15.0, 12.5]
+	# shared decor resources
+	var sign_mesh := BoxMesh.new()
+	sign_mesh.size = Vector3(4.5, 0.95, 0.22)
+	var awn_mesh := BoxMesh.new()
+	awn_mesh.size = Vector3(5.0, 0.1, 1.7)
+	var shop_mesh := PlaneMesh.new()
+	shop_mesh.size = Vector2(4.4, 2.2)
+	var win_mesh := PlaneMesh.new()
+	win_mesh.size = Vector2(0.95, 1.25)
+	var slab_mesh := BoxMesh.new()
+	slab_mesh.size = Vector3(2.6, 0.15, 1.1)
+	var rail_mesh := BoxMesh.new()
+	rail_mesh.size = Vector3(2.6, 0.7, 0.08)
+	var slab_m := StandardMaterial3D.new()
+	slab_m.albedo_color = Color(0.6, 0.58, 0.55)
+	var shop_m := StandardMaterial3D.new()
+	shop_m.albedo_color = Color(1.0, 0.85, 0.6)
+	shop_m.emission_enabled = true
+	shop_m.emission = Color(1.0, 0.8, 0.5)
+	shop_m.emission_energy_multiplier = 2.5
+	shop_m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var win_m := StandardMaterial3D.new()
+	win_m.albedo_color = Color(1.0, 0.9, 0.65)
+	win_m.emission_enabled = true
+	win_m.emission = Color(1.0, 0.85, 0.55)
+	win_m.emission_energy_multiplier = 3.0
+	win_m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var ac_ps: PackedScene = load("res://assets/kit/Prop_ACUnit.gltf")
+	var sign_mats: Array = []
+	var awn_mats: Array = []
+	for s in _signs:
+		var sm2 := StandardMaterial3D.new()
+		sm2.albedo_color = s[1]
+		sm2.emission_enabled = true
+		sm2.emission = s[1]
+		sm2.emission_energy_multiplier = 1.6
+		sign_mats.append(sm2)
+	for c in _awn_cols:
+		var am2 := StandardMaterial3D.new()
+		am2.albedo_color = c
+		am2.roughness = 0.85
+		awn_mats.append(am2)
 	for side in [-1, 1]:
 		var z := 90.0
 		while z > -LEN:
@@ -306,8 +538,69 @@ func _buildings() -> void:
 			b.position = Vector3(side * (ROAD_W / 2 + SW_W), 0, cz)
 			# facade faces +z in the model, depth toward -z
 			b.rotation_degrees.y = 90 if side < 0 else -90
+			b.scale = Vector3(1.0, rng.randf_range(0.85, 1.4), 1.0)
 			_fix(b)
 			add_child(b)
+			# street-level decor at the facade line
+			var fx: float = side * (ROAD_W / 2 + SW_W - 0.25)
+			var ry: float = -90.0 if side > 0 else 90.0
+			var si := rng.randi() % _signs.size()
+			var sign := MeshInstance3D.new()
+			sign.mesh = sign_mesh
+			sign.material_override = sign_mats[si]
+			sign.position = Vector3(fx, 3.6, cz)
+			add_child(sign)
+			var lab := Label3D.new()
+			lab.text = _signs[si][0]
+			lab.font_size = 64
+			lab.pixel_size = 0.010
+			lab.modulate = Color(1, 1, 0.85)
+			lab.position = Vector3(fx - side * 0.25, 3.62, cz)
+			lab.rotation_degrees.y = ry
+			add_child(lab)
+			var awn := MeshInstance3D.new()
+			awn.mesh = awn_mesh
+			awn.material_override = awn_mats[rng.randi() % awn_mats.size()]
+			awn.position = Vector3(fx - side * 0.55, 2.75, cz)
+			awn.rotation_degrees.z = side * 16.0
+			add_child(awn)
+			var shop := MeshInstance3D.new()
+			shop.mesh = shop_mesh
+			shop.material_override = shop_m
+			shop.position = Vector3(fx, 1.35, cz)
+			shop.rotation_degrees.y = ry
+			add_child(shop)
+			night_glows.append(shop)
+			# lit windows upstairs
+			for k in rng.randi_range(2, 4):
+				var win := MeshInstance3D.new()
+				win.mesh = win_mesh
+				win.material_override = win_m
+				win.position = Vector3(fx, rng.randf_range(5.0, 15.0), cz + rng.randf_range(-w * 0.35, w * 0.35))
+				win.rotation_degrees.y = ry
+				add_child(win)
+				night_glows.append(win)
+			# AC unit
+			if ac_ps != null and rng.randf() < 0.7:
+				var ac: Node3D = ac_ps.instantiate()
+				ac.position = Vector3(fx, rng.randf_range(4.0, 9.0), cz + rng.randf_range(-w * 0.3, w * 0.3))
+				ac.rotation_degrees.y = ry
+				_fix(ac)
+				add_child(ac)
+			# balcony
+			if rng.randf() < 0.5:
+				var by := rng.randf_range(6.0, 12.0)
+				var bz := cz + rng.randf_range(-w * 0.25, w * 0.25)
+				var slab := MeshInstance3D.new()
+				slab.mesh = slab_mesh
+				slab.material_override = slab_m
+				slab.position = Vector3(fx - side * 0.5, by, bz)
+				add_child(slab)
+				var rail := MeshInstance3D.new()
+				rail.mesh = rail_mesh
+				rail.material_override = slab_m
+				rail.position = Vector3(fx - side * 1.0, by + 0.4, bz)
+				add_child(rail)
 			z -= w + 0.2
 
 func _paint(n: Node) -> void:
@@ -386,6 +679,11 @@ func _ui() -> void:
 	day_b.toggle_mode = true
 	day_b.toggled.connect(func(on: bool): day_only = on)
 	cl.add_child(day_b)
+	var mm := MiniMap.new()
+	mm.main = self
+	mm.position = Vector2(690, 20)
+	mm.size = Vector2(150, 210)
+	cl.add_child(mm)
 	msg_l = Label.new()
 	msg_l.position = Vector2(300, 190)
 	msg_l.add_theme_font_size_override("font_size", 32)
@@ -623,6 +921,46 @@ func _area(z: float) -> String:
 	var i := int(maxf(0.0, 80.0 - z) / 110.0) % AREAS.size()
 	return AREAS[i]
 
+func _mk_pax() -> void:
+	pax = Node3D.new()
+	pax_shirt = StandardMaterial3D.new()
+	pax_shirt.albedo_color = Color(0.2, 0.4, 0.8)
+	var body := MeshInstance3D.new()
+	var cm := CapsuleMesh.new()
+	cm.radius = 0.22
+	cm.height = 1.0
+	cm.material = pax_shirt
+	body.mesh = cm
+	body.position.y = 1.0
+	pax.add_child(body)
+	var head := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.16
+	sm.height = 0.32
+	var skin := StandardMaterial3D.new()
+	skin.albedo_color = Color(0.85, 0.65, 0.5)
+	sm.material = skin
+	head.mesh = sm
+	head.position.y = 1.62
+	pax.add_child(head)
+	var legs := MeshInstance3D.new()
+	var lm := BoxMesh.new()
+	lm.size = Vector3(0.3, 0.7, 0.25)
+	var pants := StandardMaterial3D.new()
+	pants.albedo_color = Color(0.15, 0.15, 0.2)
+	lm.material = pants
+	legs.mesh = lm
+	legs.position.y = 0.35
+	pax.add_child(legs)
+	pax.visible = false
+	add_child(pax)
+
+func _walk_pax(from: Vector3, to: Vector3, a: float) -> void:
+	pax.position = from.lerp(to, a) + Vector3(0, abs(sin(pax_t * 12.0)) * 0.09, 0)
+	if (to - from).length() > 0.1:
+		var d := (to - from).normalized()
+		pax.rotation.y = atan2(d.x, d.z)
+
 func _mk_marker() -> void:
 	marker = MeshInstance3D.new()
 	var c := CylinderMesh.new()
@@ -681,6 +1019,11 @@ func _accept() -> void:
 	fare = offer
 	panel.visible = false
 	state = "pickup"
+	pick_side = 1.0 if rng.randf() < 0.5 else -1.0
+	pax_shirt.albedo_color = Color.from_hsv(rng.randf(), 0.55, 0.85)
+	pax.position = Vector3(pick_side * 8.2, 0, pick_z)
+	pax.rotation_degrees.y = 90.0 if pick_side > 0 else -90.0
+	pax.visible = true
 	marker.visible = true
 	(marker.material_override as StandardMaterial3D).emission = Color(0.1, 1.0, 0.4)
 	marker.position = Vector3(3.5, 7.0, pick_z)
@@ -713,13 +1056,34 @@ func _trip(dt: float) -> void:
 			var d: float = abs(cz - pick_z)
 			status_l.text = "روح للراكب: %d م" % int(d)
 			if d < 9.0 and abs(speed) < 9.0:
+				state = "board"
+				pax_t = 0.0
+		"board":
+			status_l.text = "الراكب بيركب..."
+			pax_t += dt
+			var a := clampf(pax_t / 1.4, 0.0, 1.0)
+			_walk_pax(Vector3(pick_side * 8.2, 0, pick_z), car.position + Vector3(pick_side * 1.7, 0, 0), a)
+			if a >= 1.0:
+				pax.visible = false
 				state = "drop"
+				_say("الراكب ركب")
 				marker.position.z = drop_z
 				(marker.material_override as StandardMaterial3D).emission = Color(0.2, 0.6, 1.0)
 		"drop":
 			var d2: float = abs(cz - drop_z)
 			status_l.text = "وصّل الراكب: %d م" % int(d2)
 			if d2 < 9.0 and abs(speed) < 9.0:
+				state = "unboard"
+				pax_t = 0.0
+				pax.position = car.position + Vector3(pick_side * 1.7, 0, 0)
+				pax.visible = true
+		"unboard":
+			status_l.text = "الراكب بينزل..."
+			pax_t += dt
+			var a2 := clampf(pax_t / 1.4, 0.0, 1.0)
+			_walk_pax(car.position + Vector3(pick_side * 1.7, 0, 0), Vector3(pick_side * 8.2, 0, drop_z), a2)
+			if a2 >= 1.0:
+				pax.visible = false
 				var rt := clampi(5 - int(trip_damage / 12.0), 1, 5)
 				var tip := 0
 				if rt >= 4 and rng.randf() < 0.5:
@@ -791,6 +1155,9 @@ func _process(_d: float) -> void:
 		_fr += 1
 		if _fr == 4 and state == "wait":
 			_offer()
+		if _fr == 5:
+			pick_z = car.position.z - 30.0
+			_accept()
 		if _fr == 2:
 			in_gas = true
 		if _fr == 30:
