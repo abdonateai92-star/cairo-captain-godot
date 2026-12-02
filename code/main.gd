@@ -58,6 +58,17 @@ var day := 1
 var happiness := 70
 var goal := 50000
 var xp := 0
+var ups := {}
+const UPS := {
+	"engine": {"name": "تيربو للموتور (+12% سرعة)", "price": 3000},
+	"tires": {"name": "إطارات رياضية (+15% تسارع)", "price": 2000},
+	"ac": {"name": "تكييف وراديو (بقشيش أكتر)", "price": 1500},
+	"tank": {"name": "عدّاد توفير (-30% بنزين)", "price": 2500},
+}
+func _mult_speed() -> float:
+	return 1.12 if ups.has("engine") else 1.0
+func _mult_acc() -> float:
+	return 1.15 if ups.has("tires") else 1.0
 var level := 1
 var streak5 := 0
 var ach := {}
@@ -849,7 +860,7 @@ func _ui() -> void:
 	fam_panel.visible = false
 	cl.add_child(fam_panel)
 	gar_panel = PanelContainer.new()
-	gar_panel.position = Vector2(270, 160)
+	gar_panel.position = Vector2(270, 70)
 	gar_panel.custom_minimum_size = Vector2(560, 0)
 	gar_panel.add_theme_stylebox_override("panel", fsb)
 	gar_vb = VBoxContainer.new()
@@ -1138,6 +1149,7 @@ func _save_game() -> void:
 	c.set_value("g", "xp", xp)
 	c.set_value("g", "level", level)
 	c.set_value("g", "ach", ach)
+	c.set_value("g", "ups", ups)
 	c.save(SAVE_PATH)
 
 func _load_game() -> void:
@@ -1156,6 +1168,7 @@ func _load_game() -> void:
 	xp = c.get_value("g", "xp", 0)
 	level = c.get_value("g", "level", 1)
 	ach = c.get_value("g", "ach", {})
+	ups = c.get_value("g", "ups", {})
 	var cid: String = c.get_value("g", "car_id", "q_suv")
 	if CARS.has(cid) and cid != "q_suv":
 		_select_car(cid)
@@ -1240,6 +1253,32 @@ func _garage_refresh() -> void:
 			b3.pressed.connect(_buy_car.bind(id, true))
 			row.add_child(b3)
 		gar_vb.add_child(row)
+	for uid in UPS:
+		var u: Dictionary = UPS[uid]
+		var ur := HBoxContainer.new()
+		ur.add_theme_constant_override("separation", 8)
+		var ul := Label.new()
+		ul.custom_minimum_size = Vector2(330, 0)
+		ul.add_theme_font_size_override("font_size", 20)
+		ul.modulate = Color(0.6, 0.9, 1.0)
+		ul.text = "%s · %s" % [u["name"], "مركّب" if ups.has(uid) else "%d ج" % u["price"]]
+		ur.add_child(ul)
+		if not ups.has(uid):
+			var ub := Button.new()
+			ub.text = "ركّب"
+			ub.pressed.connect(_buy_up.bind(uid))
+			ur.add_child(ub)
+		gar_vb.add_child(ur)
+
+func _buy_up(uid: String) -> void:
+	var price: int = UPS[uid]["price"]
+	if wallet < price:
+		_say("محتاج %d جنيه للتطوير ده" % price)
+		return
+	wallet -= price
+	ups[uid] = true
+	_select_car(car_id)
+	_say("اتركّب: " + UPS[uid]["name"])
 
 func _buy_car(id: String, installments: bool) -> void:
 	var info: Dictionary = CARS[id]
@@ -1265,8 +1304,8 @@ func _buy_car(id: String, installments: bool) -> void:
 
 func _select_car(id: String) -> void:
 	car_id = id
-	top_speed = CARS[id]["top"]
-	accel = CARS[id]["acc"]
+	top_speed = float(CARS[id]["top"]) * _mult_speed()
+	accel = float(CARS[id]["acc"]) * _mult_acc()
 	if car_model != null:
 		car.remove_child(car_model)
 		car_model.queue_free()
@@ -1527,7 +1566,7 @@ func _trip(dt: float) -> void:
 				pax.visible = false
 				var rt := clampi(5 - int(trip_damage / 12.0), 1, 5)
 				var tip := 0
-				if rt >= 4 and rng.randf() < 0.5:
+				if rt >= 4 and rng.randf() < (0.8 if ups.has("ac") else 0.5):
 					tip = int(fare * 0.1)
 				ratings.append(rt)
 				trip_damage = 0.0
@@ -1546,7 +1585,7 @@ func _shot_setup() -> void:
 	tod = 0.75
 	weather = 1
 	weather_t = 999.0
-	car.position.z = -82.0
+	car.position.z = -30.0
 	wallet = 1240
 	happiness = 65
 	day = 3
@@ -1554,7 +1593,7 @@ func _shot_setup() -> void:
 	xp = 95
 	trips_done = 12
 	fam_panel.visible = false
-	gar_panel.visible = false
+	gar_panel.visible = true
 	_garage_refresh()
 	_update_fam()
 
@@ -1593,7 +1632,7 @@ func _physics_process(dt: float) -> void:
 	_traffic_step(dt)
 	_checkpoint_step()
 	_stations(car.position.z)
-	fuel = maxf(0.0, fuel - abs(speed) * dt * 0.012)
+	fuel = maxf(0.0, fuel - abs(speed) * dt * (0.0084 if ups.has("tank") else 0.012))
 	fuel_l.text = "بنزين %d%% · مستوى %d (%d/%d)" % [int(fuel), level, xp, level * 60]
 	dmg_l.text = "ضرر %d%%" % int(minf(damage, 100.0))
 	_update_fam()
