@@ -316,6 +316,7 @@ func _ready() -> void:
 	_ui()
 	_traffic_init()
 	_tl_build()
+	_xt_init()
 	_checkpoints_init()
 	_lamps()
 	_clutter()
@@ -472,7 +473,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b29"
+const BUILD := "b30"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
@@ -1680,7 +1681,7 @@ func _tl_build() -> void:
 		for hx in [3.5, px]:
 			var hb := MeshInstance3D.new()
 			var bm := BoxMesh.new()
-			bm.size = Vector3(0.45, 1.3, 0.4)
+			bm.size = Vector3(0.7, 1.9, 0.5)
 			hb.mesh = bm
 			hb.material_override = dark
 			hb.position = Vector3(hx, 5.0 if hx < px - 0.1 else 4.6, zl)
@@ -1689,12 +1690,12 @@ func _tl_build() -> void:
 			for k in range(3):
 				var sp := MeshInstance3D.new()
 				var sm := SphereMesh.new()
-				sm.radius = 0.15
-				sm.height = 0.3
+				sm.radius = 0.24
+				sm.height = 0.48
 				sp.mesh = sm
 				var col: Color = [Color(1, 0.1, 0.05), Color(1, 0.7, 0.05), Color(0.1, 1, 0.25)][k]
 				sp.material_override = _tl_color_mat(col)
-				sp.position = Vector3(0, 0.42 - float(k) * 0.42, 0.22)
+				sp.position = Vector3(0, 0.62 - float(k) * 0.62, 0.3)
 				hb.add_child(sp)
 				lamps.append(sp)
 			heads.append(lamps)
@@ -1716,7 +1717,7 @@ func _tl_step(dt: float) -> void:
 			for k in range(3):
 				var sp: MeshInstance3D = lamps[k]
 				var m: StandardMaterial3D = sp.material_override
-				m.emission_energy_multiplier = 3.0 if (2 - k) == tl_state else 0.08
+				m.emission_energy_multiplier = 6.0 if k == tl_state else 0.08
 	for t in traffic:
 		if t["on"]:
 			continue
@@ -1747,6 +1748,34 @@ func _tl_step(dt: float) -> void:
 				_say("قطعت الإشارة الحمرا! غرامة 100 جنيه")
 		if cz > zz2 + 40.0:
 			tl_fined.erase(zz2)
+
+var xt: Array = []
+
+func _xt_init() -> void:
+	var i := 0
+	for zc0 in CROSS:
+		var zc: float = zc0
+		for j in 2:
+			var name: String = TRAFFIC_MODELS[(i + 3) % TRAFFIC_MODELS.size()]
+			var m := _load_car(name)
+			i += 1
+			if m == null:
+				continue
+			var root := Node3D.new()
+			m.rotation_degrees.y = -90.0
+			root.add_child(m)
+			root.position = Vector3(NS_X - 20.0 - float(j) * 55.0, 0, zc - 1.75)
+			add_child(root)
+			xt.append({"n": root, "v": 9.0 + float(j) * 2.0, "z": zc})
+
+func _xt_step(dt: float) -> void:
+	for t in xt:
+		var n: Node3D = t["n"]
+		var go := tl_state == 0 or n.position.x > 20.0 or n.position.x < 8.5
+		if go:
+			n.position.x -= float(t["v"]) * dt
+		if n.position.x < 6.0:
+			n.position.x = NS_X + 2.0
 
 func _traffic_step(dt: float) -> void:
 	var cz := car.position.z
@@ -3262,6 +3291,7 @@ func _physics_process(dt: float) -> void:
 	_peds_step(dt)
 	_traffic_step(dt)
 	_tl_step(dt)
+	_xt_step(dt)
 	_checkpoint_step()
 	_stations(car.position.z)
 	fuel = maxf(0.0, fuel - abs(speed) * dt * (0.0084 if ups.has("tank") else 0.012))
