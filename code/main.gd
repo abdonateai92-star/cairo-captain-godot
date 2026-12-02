@@ -86,6 +86,8 @@ var rig_wheel: Node3D
 var rig_hands: Array = []
 var rig_arms: Array = []
 var rig_speed: Label3D
+var rig_needle_s: Node3D
+var rig_needle_r: Node3D
 var cockpit := false
 var dash: ColorRect
 var hub_content: Control
@@ -469,7 +471,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b26"
+const BUILD := "b27"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
@@ -1980,6 +1982,34 @@ func _icon_bar(cl: CanvasLayer) -> void:
 				b.add_child(ic)
 				i += 1
 
+func _dial_tex(is_speed: bool) -> ImageTexture:
+	var n := 160
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	var c := Vector2(n / 2.0, n / 2.0)
+	for y in n:
+		for x in n:
+			var p := Vector2(x, y) - c
+			var r := p.length() / (n / 2.0)
+			var col := Color(0, 0, 0, 0)
+			if r < 1.0:
+				col = Color(0.02, 0.03, 0.04, 1.0)
+				if r > 0.93:
+					col = Color(0.6, 0.62, 0.66, 1.0)
+				else:
+					var ang := rad_to_deg(atan2(p.x, -p.y))
+					var a2 := ang + 135.0
+					if a2 >= 0.0 and a2 <= 270.0 and r > 0.72:
+						var step := 270.0 / (10.0 if not is_speed else 10.0)
+						var m := fmod(a2, step)
+						if m < 2.5 or m > step - 2.5:
+							col = Color(0.85, 0.95, 1.0, 1.0)
+						elif r > 0.82 and fmod(a2, step / 2.0) < 1.6:
+							col = Color(0.5, 0.6, 0.7, 1.0)
+					if not is_speed and a2 > 200.0 and a2 < 270.0 and r > 0.72 and r < 0.8:
+						col = Color(0.9, 0.15, 0.1, 1.0)
+			img.set_pixel(x, y, col)
+	return ImageTexture.create_from_image(img)
+
 func _build_rig() -> void:
 	rig = Node3D.new()
 	rig.visible = false
@@ -1989,38 +2019,154 @@ func _build_rig() -> void:
 	dm.albedo_color = Color(0.07, 0.07, 0.09)
 	dm.roughness = 1.0
 	dm.metallic_specular = 0.0
+	dm.albedo_color = Color(0.1, 0.1, 0.115)
+	dm.roughness = 0.55
+	dm.metallic = 0.1
+	dm.metallic_specular = 0.5
 	var dash := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(2.2, 0.3, 0.5)
+	bm.size = Vector3(2.0, 0.22, 0.55)
 	bm.material = dm
 	dash.mesh = bm
-	dash.position = Vector3(0, -0.72, -1.05)
+	dash.position = Vector3(0, -0.75, -0.78)
+	dash.rotation_degrees.x = 9.0
 	rig.add_child(dash)
+	var pad := MeshInstance3D.new()
+	var pm := CylinderMesh.new()
+	pm.top_radius = 0.17
+	pm.bottom_radius = 0.17
+	pm.height = 1.96
+	pm.material = dm
+	pad.mesh = pm
+	pad.rotation_degrees.z = 90.0
+	pad.position = Vector3(0, -0.62, -0.82)
+	pad.scale = Vector3(1.0, 1.0, 1.5)
+	rig.add_child(pad)
 	var hood := MeshInstance3D.new()
 	var hm := BoxMesh.new()
-	hm.size = Vector3(1.9, 0.05, 1.2)
-	hm.material = dm
+	hm.size = Vector3(1.55, 0.05, 1.6)
+	var hmat := StandardMaterial3D.new()
+	hmat.albedo_color = Color(0.04, 0.12, 0.38)
+	hmat.metallic = 0.6
+	hmat.roughness = 0.28
+	hmat.clearcoat_enabled = true
+	hmat.clearcoat = 1.0
+	hm.material = hmat
 	hood.mesh = hm
-	hood.position = Vector3(0, -1.3, -1.0)
+	hood.position = Vector3(0, -0.66, -1.9)
+	hood.rotation_degrees.x = 3.0
 	rig.add_child(hood)
-	var clust := MeshInstance3D.new()
-	var cm := BoxMesh.new()
-	cm.size = Vector3(0.36, 0.12, 0.03)
-	var cmat := StandardMaterial3D.new()
-	cmat.albedo_color = Color(0.02, 0.05, 0.06)
-	cmat.emission_enabled = true
-	cmat.emission = Color(0.05, 0.3, 0.35)
-	cm.material = cmat
-	clust.mesh = cm
-	clust.position = Vector3(0, -0.49, -1.0)
-	clust.rotation_degrees.x = 20.0
-	rig.add_child(clust)
+	# pillars and roof header frame the view
+	var pm2 := StandardMaterial3D.new()
+	pm2.albedo_color = Color(0.06, 0.06, 0.07)
+	pm2.roughness = 0.9
+	for sx in [-1.0, 1.0]:
+		var pil := MeshInstance3D.new()
+		var pb := BoxMesh.new()
+		pb.size = Vector3(0.06, 1.5, 0.1)
+		pb.material = pm2
+		pil.mesh = pb
+		pil.position = Vector3(sx * 1.2, 0.2, -0.9)
+		pil.rotation_degrees = Vector3(0, sx * 25.0, sx * -22.0)
+		rig.add_child(pil)
+	var roof := MeshInstance3D.new()
+	var rb := BoxMesh.new()
+	rb.size = Vector3(2.2, 0.06, 0.7)
+	rb.material = pm2
+	roof.mesh = rb
+	roof.position = Vector3(0, 1.0, -0.6)
+	rig.add_child(roof)
+	var mir := MeshInstance3D.new()
+	var mb := BoxMesh.new()
+	mb.size = Vector3(0.26, 0.07, 0.03)
+	var mmt := StandardMaterial3D.new()
+	mmt.albedo_color = Color(0.55, 0.62, 0.7)
+	mmt.metallic = 1.0
+	mmt.roughness = 0.1
+	mb.material = mmt
+	mir.mesh = mb
+	mir.position = Vector3(0.0, 0.62, -0.8)
+	rig.add_child(mir)
+	# vents
+	var vm := StandardMaterial3D.new()
+	vm.albedo_color = Color(0.03, 0.03, 0.035)
+	var chrome := StandardMaterial3D.new()
+	chrome.albedo_color = Color(0.7, 0.72, 0.76)
+	chrome.metallic = 1.0
+	chrome.roughness = 0.2
+	for vx in [-0.62, 0.62, 0.0]:
+		var vc := MeshInstance3D.new()
+		var vb := BoxMesh.new()
+		vb.size = Vector3(0.2, 0.07, 0.02)
+		vb.material = chrome
+		vc.mesh = vb
+		vc.position = Vector3(vx * 1.2, -0.5, -0.72)
+		vc.rotation_degrees.x = 14.0
+		rig.add_child(vc)
+		for k in 4:
+			var sl := MeshInstance3D.new()
+			var sb2 := BoxMesh.new()
+			sb2.size = Vector3(0.17, 0.006, 0.022)
+			sb2.material = vm
+			sl.mesh = sb2
+			sl.position = Vector3(vx * 1.2, -0.5 + (float(k) - 1.5) * 0.015, -0.708)
+			sl.rotation_degrees.x = 14.0
+			rig.add_child(sl)
+	# centre screen
+	var scr := MeshInstance3D.new()
+	var scm := QuadMesh.new()
+	scm.size = Vector2(0.24, 0.13)
+	var scmat := StandardMaterial3D.new()
+	scmat.albedo_color = Color(0.03, 0.08, 0.12)
+	scmat.emission_enabled = true
+	scmat.emission = Color(0.1, 0.35, 0.5)
+	scmat.emission_energy_multiplier = 0.9
+	scm.material = scmat
+	scr.mesh = scm
+	scr.position = Vector3(0.0, -0.52, -0.72)
+	scr.rotation_degrees = Vector3(-18.0, -12.0, 0.0)
+	rig.add_child(scr)
+	# analog dials
+	for di in 2:
+		var dx: float = -0.2 if di == 0 else 0.2
+		var dq := MeshInstance3D.new()
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.2, 0.2)
+		var qmat := StandardMaterial3D.new()
+		qmat.albedo_texture = _dial_tex(di == 0)
+		qmat.emission_enabled = true
+		qmat.emission_texture = qmat.albedo_texture
+		qmat.emission_energy_multiplier = 1.2
+		qm.material = qmat
+		dq.mesh = qm
+		dq.position = Vector3(dx * 1.25, -0.33, -0.8)
+		dq.rotation_degrees.x = 24.0
+		rig.add_child(dq)
+		var np := Node3D.new()
+		np.position = Vector3(dx * 1.25, -0.33, -0.795)
+		np.rotation_degrees.x = 24.0
+		rig.add_child(np)
+		var nd := MeshInstance3D.new()
+		var nb := BoxMesh.new()
+		nb.size = Vector3(0.005, 0.07, 0.002)
+		var nmat := StandardMaterial3D.new()
+		nmat.albedo_color = Color(1.0, 0.25, 0.1)
+		nmat.emission_enabled = true
+		nmat.emission = Color(1.0, 0.25, 0.1)
+		nb.material = nmat
+		nd.mesh = nb
+		nd.position = Vector3(0, 0.03, 0)
+		np.add_child(nd)
+		if di == 0:
+			rig_needle_s = np
+		else:
+			rig_needle_r = np
 	rig_speed = Label3D.new()
-	rig_speed.pixel_size = 0.0005
+	rig_speed.pixel_size = 0.00045
 	rig_speed.font_size = 96
 	rig_speed.modulate = Color(0.5, 1.0, 0.9)
-	rig_speed.position = Vector3(0, -0.49, -0.98)
-	rig_speed.rotation_degrees.x = 20.0
+	rig_speed.position = Vector3(0, -0.33, -0.79)
+	rig_speed.rotation_degrees.x = 24.0
 	rig_speed.no_depth_test = true
 	rig.add_child(rig_speed)
 	rig_pivot = Node3D.new()
@@ -2083,6 +2229,9 @@ func _build_rig() -> void:
 func _rig_update() -> void:
 	rig_wheel.rotation.y = wheel_rot
 	rig_speed.text = "%d" % int(abs(speed) * 3.6)
+	if rig_needle_s != null:
+		rig_needle_s.rotation_degrees.z = -(-135.0 + clampf(abs(speed) * 3.6 / 200.0, 0.0, 1.0) * 270.0)
+		rig_needle_r.rotation_degrees.z = -(-135.0 + clampf((rpm - 800.0) / 6200.0, 0.0, 1.0) * 270.0)
 	for i in 2:
 		var h: Node3D = rig_hands[i]
 		var hp: Vector3 = rig_pivot.transform * (rig_wheel.transform * h.position)
