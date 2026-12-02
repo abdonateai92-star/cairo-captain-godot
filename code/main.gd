@@ -133,7 +133,7 @@ const CARS := {
 	"q_car": {"name": "لانوس سيدان", "price": 26000, "top": 33.0, "acc": 12.5},
 	"q_car2": {"name": "بي إم دبليو", "price": 48000, "top": 36.0, "acc": 13.5},
 	"q_sport": {"name": "عربية سبورت", "price": 85000, "top": 44.0, "acc": 17.0},
-	"q_suv": {"name": "SUV حديثة", "price": 62000, "top": 38.0, "acc": 14.0},
+	"q_suv": {"name": "سيدان عائلية", "price": 62000, "top": 38.0, "acc": 14.0},
 }
 const CAR_ORDER := ["q_taxi", "q_car", "q_car2", "q_suv", "q_sport"]
 var cars_owned := ["q_suv"]
@@ -458,7 +458,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b24"
+const BUILD := "b25"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
@@ -1140,13 +1140,9 @@ func _paint(n: Node) -> void:
 func _car() -> void:
 	car = Node3D.new()
 	add_child(car)
-	var ps: PackedScene = load("res://assets/cars/q_suv.glb")
-	var m: Node3D = ps.instantiate()
-	m.rotation_degrees.y = 180
-	_fix(m)
-	_paint(m)
-	car.add_child(m)
-	car_model = m
+	car_pivot = Node3D.new()
+	car.add_child(car_pivot)
+	_mount_car(car_id)
 	car.position = Vector3(3.5, 0, 80)
 	cam = Camera3D.new()
 	cam.fov = 62
@@ -1447,13 +1443,167 @@ func _inp(k: String, v: bool) -> void:
 		"gas": in_gas = v
 		"brake": in_brake = v
 
+const KMAP := {
+	"q_taxi": ["t_sedan", 4.7, Color(0.93, 0.93, 0.9)],
+	"q_car": ["t_sedan", 4.7, Color(0.5, 0.52, 0.56)],
+	"q_car2": ["t_sedan", 4.7, Color(0.4, 0.02, 0.05)],
+	"q_suv": ["t_sedan", 4.7, Color(0.04, 0.12, 0.38)]}
+var car_pivot: Node3D
+var shot_cam := false
+var cam_off := Vector3.ZERO
+var wheels: Array = []
+var wheel_spin := 0.0
+var brake_mats: Array = []
+var head_lights: Array = []
+var pitch := 0.0
+var pitch_v := 0.0
+var roll := 0.0
+var roll_v := 0.0
+var bounce := 0.0
+var bounce_v := 0.0
+var last_speed := 0.0
+var lacc := 0.0
+var shake_t := 0.0
+var last_yaw := 0.0
+var yaw_rate := 0.0
+var rpm := 900.0
+var gear := 1
+
 func _load_car(n: String) -> Node3D:
+	if KMAP.has(n):
+		var info: Array = KMAP[n]
+		var ps2 = load("res://assets/cars/%s.glb" % info[0])
+		if ps2 != null:
+			var k: Node3D = ps2.instantiate()
+			var holder := Node3D.new()
+			holder.name = "carh"
+			holder.add_child(k)
+			var bb := _aabb(k, Transform3D.IDENTITY)
+			var L: float = maxf(bb.size.z, bb.size.x)
+			var sc: float = float(info[1]) / maxf(L, 0.1)
+			k.scale = Vector3(sc, sc, sc)
+			_tevy_mats(k, info[2])
+			return holder
 	var ps = load("res://assets/cars/%s.glb" % n)
 	if ps == null:
 		return null
 	var m: Node3D = ps.instantiate()
 	_fix(m)
 	return m
+
+func _tevy_mats(n: Node, paint: Color) -> void:
+	if n is MeshInstance3D:
+		var mi := n as MeshInstance3D
+		for i in mi.mesh.get_surface_count():
+			var m := mi.mesh.surface_get_material(i)
+			if m is StandardMaterial3D:
+				var d := (m as StandardMaterial3D).duplicate() as StandardMaterial3D
+				var nm := String(m.resource_name)
+				if nm == "paint":
+					d.albedo_color = paint
+					d.metallic = 0.6
+					d.roughness = 0.28
+					d.clearcoat_enabled = true
+					d.clearcoat = 1.0
+					d.clearcoat_roughness = 0.05
+				elif nm == "glass":
+					d.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+					d.albedo_color = Color(0.05, 0.07, 0.09, 0.42)
+					d.roughness = 0.04
+					d.metallic = 0.3
+				elif nm == "lamp_red" or nm == "light_rear":
+					d.emission_enabled = true
+					d.emission = Color(1.0, 0.04, 0.02)
+					d.emission_energy_multiplier = 0.7
+					brake_pending.append(d)
+				mi.set_surface_override_material(i, d)
+	for c in n.get_children():
+		_tevy_mats(c, paint)
+
+var brake_pending: Array = []
+
+func _aabb(n: Node, t: Transform3D) -> AABB:
+	var r := AABB()
+	var first := true
+	if n is MeshInstance3D and not String(n.name).begins_with("wheel"):
+		var mi := n as MeshInstance3D
+		r = t * mi.get_aabb()
+		first = false
+	for c in n.get_children():
+		if c is Node3D:
+			var cb := _aabb(c, t * (c as Node3D).transform)
+			if cb.size != Vector3.ZERO:
+				r = cb if first else r.merge(cb)
+				first = false
+	return r
+
+func _find_nodes(n: Node, out: Array) -> void:
+	if String(n.name).begins_with("wheel_") and not String(n.name).ends_with("_mesh"):
+		out.append(n)
+	for c in n.get_children():
+		_find_nodes(c, out)
+
+func _style_body(n: Node) -> void:
+	if n is MeshInstance3D and not String(n.name).begins_with("wheel"):
+		var mi := n as MeshInstance3D
+		for i in mi.mesh.get_surface_count():
+			var m := mi.get_surface_override_material(i)
+			if m == null:
+				m = mi.mesh.surface_get_material(i)
+			if m is StandardMaterial3D:
+				var d := (m as StandardMaterial3D).duplicate() as StandardMaterial3D
+				d.metallic = 0.45
+				d.metallic_specular = 0.8
+				d.roughness = 0.32
+				d.clearcoat_enabled = true
+				d.clearcoat = 1.0
+				d.clearcoat_roughness = 0.06
+				d.rim_enabled = true
+				d.rim = 0.15
+				d.rim_tint = 0.6
+				mi.set_surface_override_material(i, d)
+	for c in n.get_children():
+		_style_body(c)
+
+func _mount_car(id: String) -> void:
+	if car_model != null:
+		car_pivot.remove_child(car_model)
+		car_model.queue_free()
+	wheels.clear()
+	brake_mats.clear()
+	head_lights.clear()
+	brake_pending.clear()
+	var m := _load_car(id)
+	if m == null:
+		m = _load_car("q_suv")
+	m.rotation_degrees.y = 180.0
+	if not KMAP.has(id):
+		_style_body(m)
+	car_pivot.add_child(m)
+	car_model = m
+	var ws: Array = []
+	_find_nodes(m, ws)
+	for w in ws:
+		var wn: Node3D = w
+		var gb: Basis = m.global_transform.basis.inverse() * wn.global_transform.basis
+		var par := wn.get_parent() as Node3D
+		var fr := String(wn.name).begins_with("wheel_F")
+		wheels.append({"n": wn, "rest": wn.transform.basis, "front": fr, "sg": 1.0 if gb.x.x > 0.0 else -1.0, "steer": par if (fr and String(par.name).begins_with("steer")) else null})
+	if KMAP.has(id):
+		var L: float = float(KMAP[id][1])
+		brake_mats = brake_pending.duplicate()
+		brake_pending.clear()
+		for sx in [-1.0, 1.0]:
+			var sl := SpotLight3D.new()
+			sl.rotation_degrees.y = 180.0
+			sl.position = Vector3(sx * 0.62, 0.68, L * 0.5 - 0.1)
+			sl.spot_range = 45.0
+			sl.spot_angle = 38.0
+			sl.spot_attenuation = 0.7
+			sl.light_energy = 2.0
+			sl.light_color = Color(1.0, 0.95, 0.85)
+			m.add_child(sl)
+			head_lights.append(sl)
 
 func _traffic_init() -> void:
 	var lanes := [-5.25, -1.75, 1.75, 5.25]
@@ -1494,6 +1644,10 @@ func _traffic_step(dt: float) -> void:
 func _crash(rel: float) -> void:
 	var d := clampf(rel * 1.2, 4.0, 40.0)
 	crash_t = 0.35
+	shake_t = 0.45
+	pitch_v += 1.2
+	roll_v += (rng.randf() - 0.5) * 3.0
+	bounce_v += 1.5
 	damage += d
 	trip_damage += d
 	_say("حادث! الضرر %d%%" % int(minf(damage, 100.0)))
@@ -2118,8 +2272,6 @@ func _preview(id: String) -> SubViewportContainer:
 	cam3.current = true
 	var m := _load_car(id)
 	if m != null:
-		if id == "q_suv":
-			_paint(m)
 		sv.add_child(m)
 	return svc
 
@@ -2352,17 +2504,57 @@ func _select_car(id: String) -> void:
 	car_id = id
 	top_speed = float(CARS[id]["top"]) * _mult_speed()
 	accel = float(CARS[id]["acc"]) * _mult_acc()
-	if car_model != null:
-		car.remove_child(car_model)
-		car_model.queue_free()
-	car_model = _load_car(id)
-	if car_model != null:
-		car_model.rotation_degrees.y = 180
-		if id == "q_suv":
-			_paint(car_model)
-		car.add_child(car_model)
-		car.move_child(car_model, 0)
+	_mount_car(id)
 	_garage_refresh()
+
+func _car_dynamics(dt: float, braking: bool) -> void:
+	lacc = lerpf(lacc, (speed - last_speed) / maxf(dt, 0.001), 1.0 - exp(-6.0 * dt))
+	last_speed = speed
+	yaw_rate = lerpf(yaw_rate, (yaw - last_yaw) / maxf(dt, 0.001), 1.0 - exp(-8.0 * dt))
+	last_yaw = yaw
+	# spring-damper body motion
+	var tp: float = clampf(lacc * 0.0045, -0.07, 0.07)
+	var tr: float = clampf(-yaw_rate * speed * 0.0042, -0.09, 0.09)
+	pitch_v += ((tp - pitch) * 90.0 - pitch_v * 9.0) * dt
+	pitch += pitch_v * dt
+	roll_v += ((tr - roll) * 80.0 - roll_v * 8.0) * dt
+	roll += roll_v * dt
+	var rough: float = clampf(abs(speed) / 25.0, 0.0, 1.0)
+	bounce_v += ((0.0 - bounce) * 140.0 - bounce_v * 11.0) * dt
+	bounce_v += (rng.randf() - 0.5) * 0.9 * rough
+	bounce += bounce_v * dt
+	if car_pivot != null:
+		car_pivot.rotation = Vector3(pitch, 0.0, roll)
+		car_pivot.position.y = bounce * 0.5
+	# wheels
+	wheel_spin += speed * dt / 0.36
+	for w in wheels:
+		var wn: Node3D = w["n"]
+		var rb: Basis = w["rest"]
+		var st: float = (steer * 0.55) if w["front"] else 0.0
+		if w["steer"] != null:
+			(w["steer"] as Node3D).basis = Basis(Vector3.UP, st)
+			wn.basis = rb * Basis(Vector3.RIGHT, wheel_spin * float(w["sg"]))
+		else:
+			wn.basis = Basis(Vector3.UP, st) * rb * Basis(Vector3.RIGHT, wheel_spin * float(w["sg"]))
+	# lights
+	var brk := braking and speed > 0.5
+	for bmat in brake_mats:
+		var mm: StandardMaterial3D = bmat
+		mm.emission_energy_multiplier = 4.0 if (brk or cp_stop) else 0.6
+	var ne: float = clampf((1.8 - sun.light_energy) * 5.0, 1.0, 8.0)
+	for hl in head_lights:
+		(hl as SpotLight3D).light_energy = ne
+	shake_t = maxf(0.0, shake_t - dt)
+	# gearbox model for the engine sound
+	var tsp: float = maxf(top_speed, 1.0)
+	var gs: float = tsp / 5.0
+	gear = clampi(int(abs(speed) / gs) + 1, 1, 5)
+	var inGear: float = fmod(abs(speed), gs) / gs
+	if abs(speed) >= tsp * 0.999:
+		inGear = 1.0
+	var tgt: float = 1100.0 + (gear * 0.0 + inGear) * 3600.0 + (500.0 if in_gas else 0.0)
+	rpm = lerpf(rpm, tgt, 1.0 - exp(-10.0 * dt))
 
 func _audio_init() -> void:
 	audio = AudioStreamPlayer.new()
@@ -2382,13 +2574,16 @@ func _audio_fill() -> void:
 	if n <= 0:
 		return
 	var sr := 22050.0
-	var eng_f: float = 55.0 + abs(speed) * 3.5
+	var eng_f: float = rpm / 60.0 * 2.0
+	var load_g: float = 0.12 + (0.1 if in_gas else 0.0)
 	for i in n:
 		var s := 0.0
 		eng_ph += eng_f / sr
 		if eng_ph > 1.0:
 			eng_ph -= 1.0
-		s += sin(eng_ph * TAU) * 0.10 + sin(eng_ph * 2.0 * TAU) * 0.04
+		var saw: float = eng_ph * 2.0 - 1.0
+		s += (sin(eng_ph * TAU) * 0.55 + sin(eng_ph * 2.0 * TAU) * 0.3 + sin(eng_ph * 3.0 * TAU) * 0.18 + saw * 0.12) * load_g
+		s += (rng.randf() - 0.5) * 0.02
 		if horn_t > 0.0:
 			horn_ph += 420.0 / sr
 			if horn_ph > 1.0:
@@ -2698,6 +2893,18 @@ func _shot_setup() -> void:
 		var fw := Vector3(-sin(yw), 0, -cos(yw))
 		cam.position = pp - fw * 7.5 + Vector3(0, 2.8, 0)
 		_nav_hint()
+	if ua.has("car3q"):
+		shot_cam = true
+		for a in ua:
+			if String(a).begins_with("cid_"):
+				_mount_car(String(a).substr(4))
+		state = "none"
+		in_gas = false
+		car.position = Vector3(0, 0, -20)
+		car.rotation.y = 0.0
+		cam.position = Vector3(4.2, 1.5, -15.0)
+		cam.look_at(Vector3(0, 0.7, -20))
+		cam.fov = 40.0
 	if ua.has("hubg"):
 		_open_hub("garage")
 	elif ua.has("hubf"):
@@ -2716,7 +2923,8 @@ func _physics_process(dt: float) -> void:
 		if speed > 0.5:
 			speed -= 18.0 * dt
 	if g:
-		speed += accel * dt if speed >= 0.0 else 30.0 * dt
+		var frac := clampf(speed / maxf(top_speed, 1.0), 0.0, 1.0)
+		speed += accel * dt * (1.2 - 1.0 * pow(frac, 1.6)) if speed >= 0.0 else 30.0 * dt
 	elif b:
 		if speed > 0.3:
 			speed -= 28.0 * dt
@@ -2725,7 +2933,7 @@ func _physics_process(dt: float) -> void:
 		else:
 			speed = speed - 8.0 * dt
 	else:
-		speed = move_toward(speed, 0.0, 6.0 * dt)
+		speed = move_toward(speed, 0.0, (2.5 + abs(speed) * 0.18) * dt)
 	speed = clampf(speed, -6.0, top_speed)
 	if broken or fuel <= 0.0:
 		speed = move_toward(speed, 0.0, 20.0 * dt)
@@ -2755,15 +2963,23 @@ func _physics_process(dt: float) -> void:
 		speed *= 0.85
 	prev_pos = car.position
 	car.rotation.y = yaw
+	_car_dynamics(dt, b)
 	if cockpit:
 		_rig_update()
 		var rt := Vector3(cos(yaw), 0, -sin(yaw))
 		cam.position = car.position - rt * 0.45 + Vector3(0, 1.3, 0) + fwd * 0.3
 		cam.look_at(cam.position + fwd * 10.0 + rt * steer * 1.5 + Vector3(0, -0.15, 0))
-	else:
-		var cp := car.position - fwd * 7.5 + Vector3(0, 2.8, 0)
-		cam.position = cam.position.lerp(cp, 1.0 - exp(-8.0 * dt))
+	elif not shot_cam:
+		var sf: float = clampf(abs(speed) / maxf(top_speed, 1.0), 0.0, 1.0)
+		var want := -fwd * (6.6 + sf * 1.8) + Vector3(0, 2.4 + sf * 0.35, 0)
+		if cam_off == Vector3.ZERO:
+			cam_off = want
+		cam_off = cam_off.lerp(want, 1.0 - exp(-4.5 * dt))
+		cam.position = car.position + cam_off
 		cam.look_at(car.position + fwd * 6.0 + Vector3(0, 1.0, 0))
+		cam.fov = lerpf(cam.fov, 60.0 + sf * 16.0 + (3.0 if lacc > 4.0 else 0.0), 1.0 - exp(-3.0 * dt))
+		if shake_t > 0.0:
+			cam.position += Vector3(rng.randf() - 0.5, rng.randf() - 0.5, 0.0) * shake_t * 0.6
 	hud.text = "%d" % int(abs(speed) * 3.6)
 	_trip(dt)
 	_daynight(dt)
@@ -2795,13 +3011,15 @@ func _process(_d: float) -> void:
 	_audio_fill()
 	if OS.get_cmdline_user_args().has("shot"):
 		_fr += 1
-		if _fr == 4 and state == "wait" and not OS.get_cmdline_user_args().has("offer") and not OS.get_cmdline_user_args().has("seq"):
+		if _fr == 4 and state == "wait" and not OS.get_cmdline_user_args().has("offer") and not OS.get_cmdline_user_args().has("seq") and not OS.get_cmdline_user_args().has("car3q"):
 			_offer()
-		if _fr == 5 and not OS.get_cmdline_user_args().has("offer") and not OS.get_cmdline_user_args().has("seq"):
+		if _fr == 5 and not OS.get_cmdline_user_args().has("offer") and not OS.get_cmdline_user_args().has("seq") and not OS.get_cmdline_user_args().has("car3q"):
 			pick_z = car.position.z - 30.0
 			_accept()
-		if _fr == 2 and not OS.get_cmdline_user_args().has("seq"):
+		if _fr == 2 and not OS.get_cmdline_user_args().has("seq") and not OS.get_cmdline_user_args().has("car3q"):
 			in_gas = true
+		if _fr == 29:
+			print("DBG car ", car.global_position, " cam ", cam.global_position, " wheels ", wheels.size(), " model ", car_model, " vis ", car.visible, car_pivot.global_position)
 		if _fr == 30:
 			var img := get_viewport().get_texture().get_image()
 			img.save_png("/tmp/gshot.png")
