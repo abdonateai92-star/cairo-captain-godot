@@ -104,6 +104,8 @@ var horn_ph := 0.0
 var horn_t := 0.0
 var door_t := 0.0
 var crash_t := 0.0
+var siren_ph := 0.0
+var siren_on := false
 var ach_panel: PanelContainer
 var ach_l: Label
 const ACH_NAMES := {"t1": "أول رحلة", "t10": "10 رحلات", "t50": "50 رحلة", "s5": "5 رحلات بـ 5 نجوم", "car": "أول عربية جديدة", "w10k": "10000 جنيه في المحفظة"}
@@ -739,7 +741,8 @@ func _buildings() -> void:
 			# street-level decor at the facade line
 			var fx: float = side * (ROAD_W / 2 + SW_W - 0.25)
 			var ry: float = -90.0 if side > 0 else 90.0
-			var si := rng.randi() % _signs.size()
+			var zone := int(abs(cz) / 300.0)
+			var si := (zone * 3 + rng.randi() % 4) % _signs.size()
 			var sign := MeshInstance3D.new()
 			sign.mesh = sign_mesh
 			sign.material_override = sign_mats[si]
@@ -755,7 +758,7 @@ func _buildings() -> void:
 			add_child(lab)
 			var awn := MeshInstance3D.new()
 			awn.mesh = awn_mesh
-			awn.material_override = awn_mats[rng.randi() % awn_mats.size()]
+			awn.material_override = awn_mats[(zone + rng.randi() % 2) % awn_mats.size()]
 			awn.position = Vector3(fx - side * 0.55, 2.75, cz)
 			awn.rotation_degrees.z = side * 16.0
 			add_child(awn)
@@ -1432,6 +1435,12 @@ func _audio_fill() -> void:
 			if horn_ph > 1.0:
 				horn_ph -= 1.0
 			s += sin(horn_ph * TAU) * 0.16 + sin(horn_ph * 1.25 * TAU) * 0.08
+		if siren_on:
+			var sf := 700.0 + 300.0 * sin(Time.get_ticks_msec() * 0.006)
+			siren_ph += sf / sr
+			if siren_ph > 1.0:
+				siren_ph -= 1.0
+			s += sin(siren_ph * TAU) * 0.05
 		if crash_t > 0.0:
 			s += (rng.randf() - 0.5) * crash_t * 1.8
 		if door_t > 0.0:
@@ -1740,6 +1749,10 @@ func _physics_process(dt: float) -> void:
 
 var _fr := 0
 func _process(_d: float) -> void:
+	siren_on = false
+	for cpz in checkpoints:
+		if abs(float(cpz) - car.position.z) < 70.0:
+			siren_on = true
 	_audio_fill()
 	if OS.get_cmdline_user_args().has("shot"):
 		_fr += 1
