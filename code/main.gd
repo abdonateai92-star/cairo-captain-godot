@@ -516,7 +516,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b31"
+const BUILD := "b32"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
@@ -1828,9 +1828,13 @@ func _xt_step(dt: float) -> void:
 	for t in xt:
 		var n: Node3D = t["n"]
 		var go := tl_state == 0 or n.position.x > 20.0 or n.position.x < 8.5
+		var pz: float = abs(car.position.z - n.position.z)
+		var pdx: float = n.position.x - car.position.x
+		if pz < 3.5 and pdx > 0.0 and pdx < 7.0:
+			go = false
 		if go:
 			n.position.x -= float(t["v"]) * dt
-		if n.position.x < 6.0:
+		if n.position.x < -6.5:
 			n.position.x = NS_X + 2.0
 
 func _traffic_step(dt: float) -> void:
