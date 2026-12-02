@@ -517,7 +517,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b36"
+const BUILD := "b37"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
@@ -827,16 +827,16 @@ func _daynight(dt: float) -> void:
 			_say(["الجو صاف دلوقتي", "المطر بدأ يشتّي!", "شبورة تقيلة، بالراحة"][weather])
 	var elev: float = sin((tod - 0.25) * TAU)
 	var dl := clampf(elev * 1.6 + 0.15, 0.0, 1.0)
-	var dusk := clampf(1.0 - abs(elev) * 3.0, 0.0, 1.0)
+	var dusk := clampf(1.0 - abs(elev - 0.05) * 2.4, 0.0, 1.0)
 	sun.rotation_degrees = Vector3(-lerpf(8.0, 65.0, clampf(elev, 0.06, 1.0)), 62, 0)
 	sun.light_energy = lerpf(0.7, 1.7, dl)
 	sun.light_color = Color(1.0, 0.95, 0.85)
 	if elev <= 0.0:
 		sun.light_color = Color(0.6, 0.7, 0.95)
-	sun.light_color = sun.light_color.lerp(Color(1.0, 0.55, 0.3), dusk * 0.6 * (1.0 if elev > -0.05 else 0.0))
+	sun.light_color = sun.light_color.lerp(Color(1.0, 0.55, 0.3), dusk * 0.85 * (1.0 if elev > -0.05 else 0.0))
 	skym.sky_top_color = Color(0.16, 0.38, 0.8).lerp(Color(0.05, 0.08, 0.16), 1.0 - dl)
 	skym.sky_horizon_color = Color(0.72, 0.84, 0.95).lerp(Color(0.12, 0.14, 0.24), 1.0 - dl)
-	skym.sky_horizon_color = skym.sky_horizon_color.lerp(Color(1.0, 0.45, 0.18), dusk * 0.65 * (1.0 if elev > -0.08 else 0.0))
+	skym.sky_horizon_color = skym.sky_horizon_color.lerp(Color(1.0, 0.45, 0.18), dusk * 0.9 * (1.0 if elev > -0.08 else 0.0))
 	skym.ground_horizon_color = Color(0.72, 0.8, 0.88).lerp(Color(0.07, 0.08, 0.14), 1.0 - dl)
 	env.ambient_light_energy = lerpf(0.75, 0.6, dl)
 	var wet: float = 1.0 if weather == 1 else 0.0
@@ -851,6 +851,9 @@ func _daynight(dt: float) -> void:
 		w_eff = 0
 	if w_eff == 2:
 		fog_c = fog_c.lerp(Color(0.55, 0.58, 0.62), 0.6 * dl + 0.2)
+	fog_c = fog_c.lerp(Color(1.0, 0.6, 0.38), dusk * 0.5)
+	env.ambient_light_color = Color(0.82, 0.84, 0.88).lerp(Color(1.0, 0.7, 0.55), dusk * 0.5)
+	env.glow_intensity = 0.5 + dusk * 0.5
 	env.fog_light_color = fog_c
 	env.fog_density = 0.0026 + (0.005 if w_eff == 1 else (0.022 if w_eff == 2 else 0.0))
 	env.tonemap_exposure = lerpf(1.2, 1.0, dl)
@@ -3450,6 +3453,9 @@ func _shot_setup() -> void:
 	weather = 1
 	if OS.get_cmdline_user_args().has("day"):
 		tod = 0.4
+		weather = 0
+	if OS.get_cmdline_user_args().has("dusk"):
+		tod = 0.725
 		weather = 0
 	weather_t = 999.0
 	car.position.z = -10.0
