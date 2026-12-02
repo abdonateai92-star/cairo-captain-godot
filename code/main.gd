@@ -315,6 +315,7 @@ func _ready() -> void:
 	_mk_marker()
 	_ui()
 	_traffic_init()
+	_tl_build()
 	_checkpoints_init()
 	_lamps()
 	_clutter()
@@ -471,7 +472,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b28"
+const BUILD := "b29"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
@@ -1633,6 +1634,119 @@ func _traffic_init() -> void:
 		root.position = Vector3(lane, 0, 40.0 - float(i) * 38.0)
 		add_child(root)
 		traffic.append({"n": root, "v": rng.randf_range(6.0, 13.0), "on": oncoming, "lane": lane})
+
+var tl_pz := 0.0
+var tl_t := 0.0
+var tl_heads: Array = []
+var tl_lines: Array = []
+var tl_mats: Array = []
+var tl_state := 0
+var tl_fined: Dictionary = {}
+
+func _tl_color_mat(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c * 0.25
+	m.emission_enabled = true
+	m.emission = c
+	m.emission_energy_multiplier = 0.15
+	return m
+
+func _tl_build() -> void:
+	var dark := StandardMaterial3D.new()
+	dark.albedo_color = Color(0.12, 0.13, 0.14)
+	dark.metallic = 0.6
+	dark.roughness = 0.5
+	for zc0 in CROSS:
+		var zl: float = float(zc0) + 9.0
+		tl_lines.append(zl)
+		var px := ROAD_W / 2.0 + 0.6
+		var pole := MeshInstance3D.new()
+		var pm := CylinderMesh.new()
+		pm.top_radius = 0.1
+		pm.bottom_radius = 0.13
+		pm.height = 6.0
+		pole.mesh = pm
+		pole.material_override = dark
+		pole.position = Vector3(px, 3.0, zl)
+		add_child(pole)
+		var arm := MeshInstance3D.new()
+		var am := BoxMesh.new()
+		am.size = Vector3(px - 3.0, 0.12, 0.12)
+		arm.mesh = am
+		arm.material_override = dark
+		arm.position = Vector3((px + 3.0) * 0.5, 5.7, zl)
+		add_child(arm)
+		var heads: Array = []
+		for hx in [3.5, px]:
+			var hb := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.45, 1.3, 0.4)
+			hb.mesh = bm
+			hb.material_override = dark
+			hb.position = Vector3(hx, 5.0 if hx < px - 0.1 else 4.6, zl)
+			add_child(hb)
+			var lamps: Array = []
+			for k in range(3):
+				var sp := MeshInstance3D.new()
+				var sm := SphereMesh.new()
+				sm.radius = 0.15
+				sm.height = 0.3
+				sp.mesh = sm
+				var col: Color = [Color(1, 0.1, 0.05), Color(1, 0.7, 0.05), Color(0.1, 1, 0.25)][k]
+				sp.material_override = _tl_color_mat(col)
+				sp.position = Vector3(0, 0.42 - float(k) * 0.42, 0.22)
+				hb.add_child(sp)
+				lamps.append(sp)
+			heads.append(lamps)
+		tl_heads.append(heads)
+
+func _tl_phase() -> int:
+	var p := fmod(tl_t, 26.0)
+	if p < 12.0:
+		return 2
+	if p < 15.0:
+		return 1
+	return 0
+
+func _tl_step(dt: float) -> void:
+	tl_t += dt
+	tl_state = _tl_phase()
+	for heads in tl_heads:
+		for lamps in heads:
+			for k in range(3):
+				var sp: MeshInstance3D = lamps[k]
+				var m: StandardMaterial3D = sp.material_override
+				m.emission_energy_multiplier = 3.0 if (2 - k) == tl_state else 0.08
+	for t in traffic:
+		if t["on"]:
+			continue
+		var n: Node3D = t["n"]
+		for zl0 in tl_lines:
+			var zl: float = zl0
+			if tl_state != 2 and n.position.z > zl - 0.5 and n.position.z < zl + 14.0:
+				if not t.has("v0"):
+					t["v0"] = t["v"]
+				t["v"] = 0.0 if n.position.z < zl + 6.0 else float(t["v0"]) * 0.4
+		if t.has("v0") and (tl_state == 2 or true):
+			var free := true
+			for zl1 in tl_lines:
+				var zz: float = zl1
+				if tl_state != 2 and n.position.z > zz - 0.5 and n.position.z < zz + 14.0:
+					free = false
+			if free:
+				t["v"] = t["v0"]
+	var cz := car.position.z
+	var pz := tl_pz
+	tl_pz = cz
+	for zl2 in tl_lines:
+		var zz2: float = zl2
+		if pz > zz2 and cz <= zz2 and tl_state != 2 and abs(speed) > 3.0 and not tl_fined.has(zz2):
+			tl_fined[zz2] = true
+			if tl_state == 0:
+				wallet -= 100
+				_say("قطعت الإشارة الحمرا! غرامة 100 جنيه")
+		if cz > zz2 + 40.0:
+			tl_fined.erase(zz2)
 
 func _traffic_step(dt: float) -> void:
 	var cz := car.position.z
@@ -3034,7 +3148,9 @@ func _shot_setup() -> void:
 		var c0: float = CROSS[0]
 		var pp := Vector3(0, 0, c0 + 60.0)
 		var yw := 0.0
-		if ua.has("t1"):
+		if ua.has("tl"):
+			pp = Vector3(3.5, 0, c0 + 24.0)
+		elif ua.has("t1"):
 			pp = Vector3(1.0, 0, c0 + 2.0)
 			yw = -0.6
 		elif ua.has("t2"):
@@ -3145,6 +3261,7 @@ func _physics_process(dt: float) -> void:
 	_daynight(dt)
 	_peds_step(dt)
 	_traffic_step(dt)
+	_tl_step(dt)
 	_checkpoint_step()
 	_stations(car.position.z)
 	fuel = maxf(0.0, fuel - abs(speed) * dt * (0.0084 if ups.has("tank") else 0.012))
