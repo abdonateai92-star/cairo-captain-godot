@@ -66,7 +66,7 @@ jobs:
           godot --headless --import || true
           mkdir -p build
           godot --headless --export-debug "Android" build/cairo-captain-${{ matrix.variant }}.apk
-          cp build/cairo-captain-${{ matrix.variant }}.apk build/cairo-captain-${{ matrix.variant }}-b35.apk
+          cp build/cairo-captain-${{ matrix.variant }}.apk build/cairo-captain-${{ matrix.variant }}-b36.apk
           ls -la build
       - uses: actions/upload-artifact@v4
         with:
@@ -79,4 +79,4 @@ jobs:
           name: Cairo Captain (latest build)
           files: |
             build/cairo-captain-${{ matrix.variant }}.apk
-            build/cairo-captain-${{ matrix.variant }}-b35.apk
+            build/cairo-captain-${{ matrix.variant }}-b36.apk
