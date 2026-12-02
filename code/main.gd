@@ -179,35 +179,46 @@ class MiniMap extends Control:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.04, 0.05, 0.08, 0.8))
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.4, 0.42, 0.5, 0.9), false, 2.0)
 		var mid := size.x / 2.0
-		draw_line(Vector2(mid, 4), Vector2(mid, size.y - 4), Color(0.55, 0.55, 0.6), 3.0)
+		clip_contents = true
 		var cz: float = main.car.position.z
-		var sc := 0.45
-		var py := size.y * 0.78
+		var cx: float = main.car.position.x
+		var sc := 0.32
+		var py := size.y * 0.72
+		var rd := Color(0.5, 0.52, 0.58)
+		var rw: float = float(main.ROAD_W) * sc
+		var lenz: float = main.LEN
+		var p0 := Vector2(mid + (0.0 - cx) * sc, py + (30.0 - cz) * sc)
+		var p1 := Vector2(mid + (0.0 - cx) * sc, py + (-lenz - cz) * sc)
+		draw_line(p0, p1, rd, rw)
+		var c0: float = main.CROSS[0]
+		var c1: float = main.CROSS[1]
+		var nx: float = main.NS_X
+		for zc in main.CROSS:
+			var za: float = zc
+			draw_line(Vector2(mid + (0.0 - cx) * sc, py + (za - cz) * sc), Vector2(mid + (nx - cx) * sc, py + (za - cz) * sc), rd, rw)
+		draw_line(Vector2(mid + (nx - cx) * sc, py + (c0 - cz) * sc), Vector2(mid + (nx - cx) * sc, py + (c1 - cz) * sc), rd, rw)
 		for cpz in main.checkpoints:
-			var rc: float = cz - float(cpz)
-			if rc > -30.0 and rc < 260.0:
-				var yc := clampf(py - rc * sc, 8.0, size.y - 8.0)
-				draw_rect(Rect2(Vector2(mid - 4, yc - 4), Vector2(8, 8)), Color(0.55, 0.3, 1.0))
+			var yc: float = py + (float(cpz) - cz) * sc
+			draw_rect(Rect2(Vector2(mid + (0.0 - cx) * sc - 4, yc - 4), Vector2(8, 8)), Color(0.55, 0.3, 1.0))
 		for t in main.traffic:
 			var n: Node3D = t["n"]
-			var rt: float = cz - n.position.z
-			if rt > -30.0 and rt < 260.0:
-				var yt := clampf(py - rt * sc, 6.0, size.y - 6.0)
-				draw_circle(Vector2(mid + n.position.x * 2.2, yt), 3.0, Color(1.0, 0.35, 0.3))
+			draw_circle(Vector2(mid + (n.position.x - cx) * sc, py + (n.position.z - cz) * sc), 2.5, Color(1.0, 0.35, 0.3))
 		var has_t := false
-		var tz := 0.0
+		var tp := Vector2.ZERO
 		if main.state == "pickup":
-			tz = main.pick_z
+			tp = Vector2(0.0, main.pick_z)
 			has_t = true
 		elif main.state == "drop":
-			tz = main.drop_z
+			tp = Vector2(main.drop_x, main.drop_z)
 			has_t = true
 		if has_t:
-			var rg: float = cz - tz
-			var yg := clampf(py - rg * sc, 10.0, size.y - 10.0)
-			draw_circle(Vector2(mid, yg), 6.0, Color(1.0, 0.85, 0.2))
-			draw_arc(Vector2(mid, yg), 9.0, 0.0, TAU, 16, Color(1.0, 0.85, 0.2, 0.6), 2.0)
-		draw_circle(Vector2(mid + main.car.position.x * 2.2, py), 5.0, Color(0.35, 0.75, 1.0))
+			var gp := Vector2(mid + (tp.x - cx) * sc, py + (tp.y - cz) * sc)
+			gp = Vector2(clampf(gp.x, 10.0, size.x - 10.0), clampf(gp.y, 10.0, size.y - 10.0))
+			draw_circle(gp, 6.0, Color(1.0, 0.85, 0.2))
+			draw_arc(gp, 9.0, 0.0, TAU, 16, Color(1.0, 0.85, 0.2, 0.6), 2.0)
+		draw_set_transform(Vector2(mid, py), -main.yaw, Vector2.ONE)
+		draw_colored_polygon(PackedVector2Array([Vector2(0, -8), Vector2(5, 6), Vector2(-5, 6)]), Color(0.35, 0.75, 1.0))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 const AREAS := ["الزمالك", "وسط البلد", "جاردن سيتي", "مدينة نصر", "المعادي", "مصر الجديدة", "التجمع الخامس", "الدقي", "المهندسين", "6 أكتوبر", "العباسية", "شبرا"]
 
 class Ico extends Control:
@@ -458,7 +469,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b25"
+const BUILD := "b26"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
