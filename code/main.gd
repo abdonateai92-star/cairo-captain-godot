@@ -177,6 +177,8 @@ func _ready() -> void:
 	_lamps()
 	_clutter()
 	_landmarks()
+	_crosswalks()
+	_peds_init()
 	_weather_nodes()
 	_mk_pax()
 	_audio_init()
@@ -310,6 +312,57 @@ func _lamps() -> void:
 		add_child(root)
 		zz -= 55.0
 		i += 1
+
+var peds: Array = []
+func _crosswalks() -> void:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.93, 0.93, 0.9)
+	m.roughness = 0.8
+	var zc := -40.0
+	while zc > -LEN + 30.0:
+		for k in 9:
+			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
+		zc -= 150.0
+
+func _peds_init() -> void:
+	var skin := StandardMaterial3D.new()
+	skin.albedo_color = Color(0.85, 0.65, 0.5)
+	for i in 16:
+		var n := Node3D.new()
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color.from_hsv(rng.randf(), 0.5, 0.75)
+		var body := MeshInstance3D.new()
+		var cm := CapsuleMesh.new()
+		cm.radius = 0.22
+		cm.height = 1.5
+		cm.material = mat
+		body.mesh = cm
+		body.position.y = 0.85
+		n.add_child(body)
+		var head := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.16
+		sm.height = 0.32
+		sm.material = skin
+		head.mesh = sm
+		head.position.y = 1.75
+		n.add_child(head)
+		var side := 1.0 if i % 2 == 0 else -1.0
+		n.position = Vector3(side * (ROAD_W / 2 + 1.6), 0.0, rng.randf_range(-LEN + 40.0, 60.0))
+		add_child(n)
+		peds.append({"n": n, "v": rng.randf_range(0.8, 1.6) * (1.0 if rng.randf() < 0.5 else -1.0), "t": rng.randf() * 6.0})
+
+func _peds_step(dt: float) -> void:
+	for p in peds:
+		var n: Node3D = p["n"]
+		p["t"] = float(p["t"]) + dt
+		n.position.z += float(p["v"]) * dt
+		n.position.y = abs(sin(float(p["t"]) * 7.0)) * 0.06
+		n.rotation.y = 0.0 if float(p["v"]) < 0.0 else PI
+		if n.position.z > 70.0:
+			n.position.z = -LEN + 40.0
+		elif n.position.z < -LEN + 30.0:
+			n.position.z = 60.0
 
 func _landmarks() -> void:
 	var stone := StandardMaterial3D.new()
@@ -1585,7 +1638,7 @@ func _shot_setup() -> void:
 	tod = 0.75
 	weather = 1
 	weather_t = 999.0
-	car.position.z = -30.0
+	car.position.z = -10.0
 	wallet = 1240
 	happiness = 65
 	day = 3
@@ -1593,7 +1646,7 @@ func _shot_setup() -> void:
 	xp = 95
 	trips_done = 12
 	fam_panel.visible = false
-	gar_panel.visible = true
+	gar_panel.visible = false
 	_garage_refresh()
 	_update_fam()
 
@@ -1629,6 +1682,7 @@ func _physics_process(dt: float) -> void:
 	hud.text = "%d" % int(abs(speed) * 3.6)
 	_trip(dt)
 	_daynight(dt)
+	_peds_step(dt)
 	_traffic_step(dt)
 	_checkpoint_step()
 	_stations(car.position.z)
