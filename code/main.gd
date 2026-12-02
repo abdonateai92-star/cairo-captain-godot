@@ -165,6 +165,7 @@ func _ready() -> void:
 	_checkpoints_init()
 	_lamps()
 	_clutter()
+	_landmarks()
 	_weather_nodes()
 	_mk_pax()
 	_audio_init()
@@ -298,6 +299,82 @@ func _lamps() -> void:
 		add_child(root)
 		zz -= 55.0
 		i += 1
+
+func _landmarks() -> void:
+	var stone := StandardMaterial3D.new()
+	stone.albedo_color = Color(0.82, 0.76, 0.62)
+	stone.roughness = 0.8
+	var gold := StandardMaterial3D.new()
+	gold.albedo_color = Color(0.9, 0.7, 0.2)
+	gold.metallic = 0.8
+	gold.roughness = 0.3
+	gold.emission_enabled = true
+	gold.emission = Color(0.9, 0.6, 0.1)
+	gold.emission_energy_multiplier = 0.6
+	var z := -100.0
+	var k := 2
+	while z > -LEN + 20.0:
+		var side := 1.0 if k % 2 == 0 else -1.0
+		var x: float = side * (ROAD_W / 2 + SW_W + 5.0)
+		if k % 3 == 2:
+			# street arch over the road
+			for sx in [-1.0, 1.0]:
+				var pil := MeshInstance3D.new()
+				var bm := BoxMesh.new()
+				bm.size = Vector3(1.4, 11.0, 1.4)
+				bm.material = stone
+				pil.mesh = bm
+				pil.position = Vector3(sx * (ROAD_W / 2 + 0.8), 5.5, z)
+				add_child(pil)
+			var top := MeshInstance3D.new()
+			var tm := BoxMesh.new()
+			tm.size = Vector3(ROAD_W + 3.6, 1.6, 1.8)
+			tm.material = stone
+			top.mesh = tm
+			top.position = Vector3(0, 11.2, z)
+			add_child(top)
+			var lab := Label3D.new()
+			lab.text = AREAS[k % AREAS.size()]
+			lab.font_size = 90
+			lab.pixel_size = 0.012
+			lab.modulate = Color(0.15, 0.1, 0.05)
+			lab.position = Vector3(0, 11.2, z + 0.95)
+			add_child(lab)
+			var lab2 := lab.duplicate()
+			lab2.position = Vector3(0, 11.2, z - 0.95)
+			lab2.rotation_degrees.y = 180.0
+			add_child(lab2)
+		else:
+			# minaret
+			var sh := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.9
+			cm.bottom_radius = 1.3
+			cm.height = 26.0
+			cm.material = stone
+			sh.mesh = cm
+			sh.position = Vector3(x, 13.0, z)
+			add_child(sh)
+			var bal := MeshInstance3D.new()
+			var bc := CylinderMesh.new()
+			bc.top_radius = 1.7
+			bc.bottom_radius = 1.3
+			bc.height = 0.8
+			bc.material = stone
+			bal.mesh = bc
+			bal.position = Vector3(x, 22.0, z)
+			add_child(bal)
+			var cap := MeshInstance3D.new()
+			var cc := CylinderMesh.new()
+			cc.top_radius = 0.02
+			cc.bottom_radius = 1.0
+			cc.height = 3.4
+			cc.material = gold
+			cap.mesh = cc
+			cap.position = Vector3(x, 27.7, z)
+			add_child(cap)
+		z -= 300.0
+		k += 1
 
 func _clutter() -> void:
 	var cone_m := StandardMaterial3D.new()
@@ -1469,6 +1546,7 @@ func _shot_setup() -> void:
 	tod = 0.75
 	weather = 1
 	weather_t = 999.0
+	car.position.z = -82.0
 	wallet = 1240
 	happiness = 65
 	day = 3
@@ -1476,7 +1554,7 @@ func _shot_setup() -> void:
 	xp = 95
 	trips_done = 12
 	fam_panel.visible = false
-	gar_panel.visible = true
+	gar_panel.visible = false
 	_garage_refresh()
 	_update_fam()
 
