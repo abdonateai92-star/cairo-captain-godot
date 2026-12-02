@@ -517,7 +517,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b35"
+const BUILD := "b36"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
@@ -2045,6 +2045,69 @@ func _tcar_turn(t: Dictionary, dt: float) -> void:
 		n.rotation.y = 0.0
 		n.position = Vector3(float(t["lane"]), 0.0, car.position.z - rng.randf_range(250.0, 330.0))
 
+var fx_smoke: CPUParticles3D = null
+var fx_spark: CPUParticles3D = null
+
+func _fx_mk(amount: int, life: float, rad: float, col: Color, unshaded: bool) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = life
+	p.local_coords = false
+	var sm := SphereMesh.new()
+	sm.radius = rad
+	sm.height = rad * 2.0
+	sm.radial_segments = 8
+	sm.rings = 4
+	var mt := StandardMaterial3D.new()
+	mt.albedo_color = col
+	mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if col.a < 1.0:
+		mt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.material = mt
+	p.mesh = sm
+	return p
+
+func _fx_step(dt: float) -> void:
+	if car == null:
+		return
+	if fx_smoke == null:
+		fx_smoke = _fx_mk(40, 2.0, 0.3, Color(0.35, 0.35, 0.35, 0.6), true)
+		fx_smoke.direction = Vector3(0, 1, 0)
+		fx_smoke.spread = 22.0
+		fx_smoke.initial_velocity_min = 2.5
+		fx_smoke.initial_velocity_max = 4.0
+		fx_smoke.gravity = Vector3(0, 0.6, 0)
+		fx_smoke.scale_amount_min = 0.6
+		fx_smoke.scale_amount_max = 2.4
+		fx_smoke.position = Vector3(0, 1.1, -1.2)
+		fx_smoke.emitting = false
+		car.add_child(fx_smoke)
+		fx_spark = _fx_mk(30, 0.5, 0.05, Color(1.0, 0.75, 0.2, 1.0), true)
+		fx_spark.direction = Vector3(0, 0.6, -1)
+		fx_spark.spread = 70.0
+		fx_spark.initial_velocity_min = 4.0
+		fx_spark.initial_velocity_max = 9.0
+		fx_spark.gravity = Vector3(0, -12, 0)
+		fx_spark.one_shot = true
+		fx_spark.explosiveness = 1.0
+		fx_spark.position = Vector3(0, 0.6, -1.8)
+		fx_spark.emitting = false
+		car.add_child(fx_spark)
+	var on := damage > 35.0
+	if on != fx_smoke.emitting:
+		fx_smoke.emitting = on
+	if on:
+		var f := clampf((damage - 35.0) / 65.0, 0.0, 1.0)
+		var g := 0.55 - 0.45 * f
+		var mt: StandardMaterial3D = (fx_smoke.mesh as SphereMesh).material
+		mt.albedo_color = Color(g, g, g, 0.5)
+
+func _sparks_burst(d: float) -> void:
+	if fx_spark == null:
+		return
+	fx_spark.restart()
+	fx_spark.emitting = true
+
 func _crash(rel: float) -> void:
 	var d := clampf(rel * 1.2, 4.0, 40.0)
 	crash_t = 0.35
@@ -2054,6 +2117,7 @@ func _crash(rel: float) -> void:
 	bounce_v += 1.5
 	damage += d
 	trip_damage += d
+	_sparks_burst(d)
 	_say("حادث! الضرر %d%%" % int(minf(damage, 100.0)))
 	if damage >= 100.0:
 		broken = true
@@ -3434,6 +3498,16 @@ func _shot_setup() -> void:
 			t["n"].rotation.y = t["h"]
 			t["n"].position = Vector3(9.0, 0, c0t + 5.0) if k == 0 else Vector3(14.0 + 9.0 * float(k), 0, c0t + 1.75)
 			k += 1
+	if ua.has("dmg"):
+		damage = 72.0
+		_fx_step(0.0)
+		fx_smoke.preprocess = 2.0
+		fx_smoke.emitting = true
+		fx_smoke.restart()
+		fx_smoke.emitting = true
+		_sparks_burst(30.0)
+		fx_spark.preprocess = 0.12
+		fx_spark.restart()
 	if ua.has("pol"):
 		_pol_start()
 		if pol != null:
@@ -3572,6 +3646,7 @@ func _physics_process(dt: float) -> void:
 	_daynight(dt)
 	_peds_step(dt)
 	_traffic_step(dt)
+	_fx_step(dt)
 	_xp_step(dt)
 	_tl_step(dt)
 	_pol_step(dt)
