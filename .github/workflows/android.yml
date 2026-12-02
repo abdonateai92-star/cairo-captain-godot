@@ -22,6 +22,7 @@ jobs:
           cp code/main.gd main.gd
           mkdir -p assets/cars
           for f in extra/*.b64; do n=$(basename $f .b64); base64 -d $f > assets/cars/$n; done
+          cp assets/cars/q_car.glb assets/cars/t_sedan.glb
           mkdir -p assets/ppl
           R=https://raw.githubusercontent.com/Papyszoo/CC0-Public-Domain-Models/main/packs
           for n in casual_2 casual_hoodie suit worker farmer; do curl -sfL -o assets/ppl/mm_$n.glb $R/quaternius-ultimatemodularcharacters/models/$n/$n.glb; done
@@ -65,7 +66,7 @@ jobs:
           godot --headless --import || true
           mkdir -p build
           godot --headless --export-debug "Android" build/cairo-captain-${{ matrix.variant }}.apk
-          cp build/cairo-captain-${{ matrix.variant }}.apk build/cairo-captain-${{ matrix.variant }}-b24.apk
+          cp build/cairo-captain-${{ matrix.variant }}.apk build/cairo-captain-${{ matrix.variant }}-b25.apk
           ls -la build
       - uses: actions/upload-artifact@v4
         with:
@@ -78,4 +79,4 @@ jobs:
           name: Cairo Captain (latest build)
           files: |
             build/cairo-captain-${{ matrix.variant }}.apk
-            build/cairo-captain-${{ matrix.variant }}-b24.apk
+            build/cairo-captain-${{ matrix.variant }}-b25.apk
