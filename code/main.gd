@@ -59,6 +59,28 @@ var happiness := 70
 var goal := 50000
 var xp := 0
 var ups := {}
+var hub: Control
+var cockpit := false
+var dash: ColorRect
+var hub_content: Control
+var hub_wallet: Label
+var hub_tab := "garage"
+var tab_btns := {}
+var ctl_nodes: Array = []
+var touches := {}
+var wheel_idx := -1
+var wheel_a0 := 0.0
+var wheel_rot := 0.0
+const WHEEL_LIM := 1.9
+const GAS_RECT := Rect2(1070, 480, 190, 220)
+const BRAKE_RECT := Rect2(880, 540, 160, 160)
+var wheel_c := Vector2(190, 585)
+const UP_T := {
+	"engine": ["تيربو للموتور", "+12% سرعة قصوى"],
+	"tires": ["إطارات رياضية", "+15% تسارع"],
+	"ac": ["تكييف وراديو", "بقشيش أكتر من الركاب"],
+	"tank": ["عدّاد توفير", "-30% استهلاك بنزين"],
+}
 const UPS := {
 	"engine": {"name": "تيربو للموتور (+12% سرعة)", "price": 3000},
 	"tires": {"name": "إطارات رياضية (+15% تسارع)", "price": 2000},
@@ -162,6 +184,51 @@ class MiniMap extends Control:
 		draw_circle(Vector2(mid + main.car.position.x * 2.2, py), 5.0, Color(0.35, 0.75, 1.0))
 const AREAS := ["الزمالك", "وسط البلد", "جاردن سيتي", "مدينة نصر", "المعادي", "مصر الجديدة", "التجمع الخامس", "الدقي", "المهندسين", "6 أكتوبر", "العباسية", "شبرا"]
 
+class Ctl extends Control:
+	var main: Node
+	var kind := ""
+	func _process(_d: float) -> void:
+		queue_redraw()
+	func _draw() -> void:
+		if main == null:
+			return
+		if kind == "wheel":
+			var c := size / 2.0
+			var r: float = size.x / 2.0 - 25.0
+			draw_circle(c, r + 14.0, Color(0, 0, 0, 0.28))
+			draw_set_transform(c, main.wheel_rot, Vector2.ONE)
+			draw_arc(Vector2.ZERO, r, 0.0, TAU, 56, Color(0.1, 0.11, 0.14, 0.95), 24.0)
+			draw_arc(Vector2.ZERO, r + 8.0, 0.0, TAU, 56, Color(0.45, 0.48, 0.55, 0.9), 3.0)
+			draw_arc(Vector2.ZERO, r - 8.0, 0.0, TAU, 56, Color(0.3, 0.32, 0.38, 0.9), 2.0)
+			var sp := Color(0.14, 0.15, 0.19, 0.95)
+			draw_line(Vector2.ZERO, Vector2(-r, 0), sp, 15.0)
+			draw_line(Vector2.ZERO, Vector2(r, 0), sp, 15.0)
+			draw_line(Vector2.ZERO, Vector2(0, r), sp, 15.0)
+			draw_circle(Vector2.ZERO, 32.0, Color(0.18, 0.2, 0.26))
+			draw_arc(Vector2.ZERO, 32.0, 0.0, TAU, 24, Color(0.55, 0.58, 0.65), 3.0)
+			draw_rect(Rect2(-7, -r - 12, 14, 24), Color(1.0, 0.78, 0.2))
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		else:
+			var held: bool = main.touches.values().has(kind) or (kind == "gas" and main.in_gas)
+			var sb := StyleBoxFlat.new()
+			var base := Color(0.16, 0.17, 0.2)
+			var off := 0.0
+			if held:
+				base = base.lightened(0.15)
+				off = 6.0
+			sb.bg_color = base
+			sb.border_color = Color(0.6, 0.62, 0.68) if kind == "gas" else Color(0.85, 0.3, 0.28)
+			sb.set_border_width_all(4)
+			sb.set_corner_radius_all(18)
+			var rr := Rect2(Vector2(0, off), size - Vector2(0, off))
+			draw_style_box(sb, rr)
+			var n := 6 if kind == "gas" else 4
+			for i in n:
+				var y: float = rr.position.y + 22.0 + float(i) * (rr.size.y - 44.0) / float(n - 1)
+				draw_line(Vector2(18, y), Vector2(size.x - 18, y), Color(0.55, 0.57, 0.62, 0.8), 6.0)
+			var lbl := "GAS" if kind == "gas" else "BRAKE"
+			draw_string(ThemeDB.fallback_font, Vector2(0, rr.position.y - 6.0), lbl, HORIZONTAL_ALIGNMENT_CENTER, size.x, 20, Color(1, 1, 1, 0.8))
+
 func _ready() -> void:
 	RenderingServer.directional_shadow_atlas_set_size(8192, true)
 	get_viewport().msaa_3d = Viewport.MSAA_4X
@@ -188,6 +255,7 @@ func _ready() -> void:
 	_weather_nodes()
 	_mk_pax()
 	_audio_init()
+	_style_hud()
 	if not OS.get_cmdline_user_args().has("shot"):
 		_load_game()
 	print("ready ", Time.get_ticks_msec())
@@ -878,20 +946,6 @@ func _ui() -> void:
 	day_b.toggle_mode = true
 	day_b.toggled.connect(func(on: bool): day_only = on)
 	cl.add_child(day_b)
-	var fb := Button.new()
-	fb.text = "العيلة"
-	fb.position = Vector2(30, 240)
-	fb.size = Vector2(220, 56)
-	fb.add_theme_font_size_override("font_size", 22)
-	fb.pressed.connect(func(): fam_panel.visible = not fam_panel.visible; gar_panel.visible = false)
-	cl.add_child(fb)
-	var gb := Button.new()
-	gb.text = "الجراج"
-	gb.position = Vector2(30, 310)
-	gb.size = Vector2(220, 56)
-	gb.add_theme_font_size_override("font_size", 22)
-	gb.pressed.connect(_toggle_garage)
-	cl.add_child(gb)
 	fam_panel = PanelContainer.new()
 	fam_panel.position = Vector2(270, 160)
 	fam_panel.custom_minimum_size = Vector2(370, 0)
@@ -930,7 +984,7 @@ func _ui() -> void:
 	cl.add_child(gar_panel)
 	var radio_b := Button.new()
 	radio_b.text = "راديو"
-	radio_b.position = Vector2(30, 380)
+	radio_b.position = Vector2(30, 240)
 	radio_b.size = Vector2(220, 56)
 	radio_b.add_theme_font_size_override("font_size", 22)
 	radio_b.toggle_mode = true
@@ -953,13 +1007,6 @@ func _ui() -> void:
 	horn_b.add_theme_font_size_override("font_size", 28)
 	horn_b.pressed.connect(func(): horn_t = 0.5)
 	cl.add_child(horn_b)
-	var ab := Button.new()
-	ab.text = "الإنجازات"
-	ab.position = Vector2(30, 450)
-	ab.size = Vector2(220, 56)
-	ab.add_theme_font_size_override("font_size", 22)
-	ab.pressed.connect(_toggle_ach)
-	cl.add_child(ab)
 	ach_panel = PanelContainer.new()
 	ach_panel.position = Vector2(270, 90)
 	ach_panel.custom_minimum_size = Vector2(420, 0)
@@ -1049,10 +1096,52 @@ func _ui() -> void:
 	hb.add_child(br)
 	cl.add_child(panel)
 	panel.visible = false
-	_btn(cl, "◀", Vector2(30, 560), "left")
-	_btn(cl, "▶", Vector2(190, 560), "right")
-	_btn(cl, "⬆", Vector2(1090, 560), "gas")
-	_btn(cl, "■", Vector2(930, 560), "brake")
+	_skin_btn(bm, Color(0.7, 0.25, 0.2), 40)
+	_skin_btn(bp, Color(0.2, 0.6, 0.3), 40)
+	_skin_btn(ba, Color(0.2, 0.55, 0.9), 26)
+	_skin_btn(br, Color(0.4, 0.42, 0.5), 26)
+	ctl_nodes = []
+	var cw := Ctl.new()
+	cw.main = self
+	cw.kind = "wheel"
+	cw.position = wheel_c - Vector2(150, 150)
+	cw.size = Vector2(300, 300)
+	cw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cl.add_child(cw)
+	ctl_nodes.append(cw)
+	for k in ["gas", "brake"]:
+		var cp2 := Ctl.new()
+		cp2.main = self
+		cp2.kind = k
+		var rc: Rect2 = GAS_RECT if k == "gas" else BRAKE_RECT
+		cp2.position = rc.position
+		cp2.size = rc.size
+		cp2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cl.add_child(cp2)
+		ctl_nodes.append(cp2)
+	var menu_b := Button.new()
+	menu_b.text = "القائمة"
+	menu_b.position = Vector2(30, 310)
+	menu_b.size = Vector2(220, 60)
+	_skin_btn(menu_b, Color(0.2, 0.45, 0.85), 26)
+	menu_b.pressed.connect(func(): _open_hub("garage"))
+	cl.add_child(menu_b)
+	var cam_b := Button.new()
+	cam_b.text = "كاميرا"
+	cam_b.position = Vector2(30, 380)
+	cam_b.size = Vector2(220, 56)
+	_skin_btn(cam_b, Color(0.14, 0.17, 0.25), 22)
+	cam_b.pressed.connect(_toggle_cam)
+	cl.add_child(cam_b)
+	dash = ColorRect.new()
+	dash.color = Color(0.03, 0.03, 0.04, 0.96)
+	dash.position = Vector2(0, 690)
+	dash.size = Vector2(1280, 30)
+	dash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dash.visible = false
+	cl.add_child(dash)
+	cl.move_child(dash, 0)
+	_build_hub(cl)
 
 func _outline(l: Label) -> void:
 	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 1))
@@ -1279,23 +1368,22 @@ func _new_day() -> void:
 		status_l.text = "العيلة زعلانة، ابعت فلوس"
 
 func _send_home() -> void:
-	if wallet < 200:
-		_say("مش معاك 200 جنيه كفاية")
+	_send_amt(200)
+
+func _send_amt(a: int) -> void:
+	if wallet < a:
+		_say("مش معاك %d جنيه كفاية" % a)
 		return
-	wallet -= 200
-	happiness = mini(100, happiness + 25)
-	_say("بعتت 200 جنيه للعيلة")
+	wallet -= a
+	happiness = mini(100, happiness + int(a * 0.125))
+	_say("بعتت %d جنيه للعيلة" % a)
 	_update_fam()
+	if hub != null and hub.visible:
+		_hub_refresh()
 
 func _update_fam() -> void:
-	if fam_l == null:
+	if goal_l == null:
 		return
-	var mood := "مبسوطين"
-	if happiness < 30:
-		mood = "زعلانين منك"
-	elif happiness < 60:
-		mood = "مستنيين منك"
-	fam_l.text = "مراتك وولادك الاتنين\nالسعادة: %d%% · %s" % [happiness, mood]
 	goal_l.text = "هدف الشقة: %d / %d جنيه" % [maxi(wallet, 0), goal]
 	goal_b.max_value = goal
 	goal_b.value = clampi(wallet, 0, goal)
@@ -1307,55 +1395,421 @@ func _toggle_garage() -> void:
 		_garage_refresh()
 
 func _garage_refresh() -> void:
-	if gar_vb == null:
+	if hub != null and hub.visible and hub_tab == "garage":
+		_hub_refresh()
+
+func _input(ev: InputEvent) -> void:
+	if hub != null and hub.visible:
 		return
-	for c in gar_vb.get_children():
-		c.queue_free()
-	for id in CAR_ORDER:
-		var info: Dictionary = CARS[id]
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		var nl := Label.new()
-		nl.custom_minimum_size = Vector2(330, 0)
-		nl.add_theme_font_size_override("font_size", 20)
-		if id == car_id:
-			nl.text = "%s · بتسوقها" % info["name"]
-		elif id in cars_owned:
-			nl.text = "%s · عندك" % info["name"]
+	if ev is InputEventScreenTouch:
+		var idx: int = ev.index
+		if ev.pressed:
+			var p: Vector2 = ev.position
+			if p.distance_to(wheel_c) < 150.0 and wheel_idx == -1:
+				wheel_idx = idx
+				wheel_a0 = (p - wheel_c).angle()
+				touches[idx] = "wheel"
+			elif GAS_RECT.has_point(p):
+				touches[idx] = "gas"
+			elif BRAKE_RECT.has_point(p):
+				touches[idx] = "brake"
 		else:
-			nl.text = "%s · %d ج · %d كم/س" % [info["name"], info["price"], int(info["top"] * 3.6)]
-		row.add_child(nl)
-		if id != car_id and id in cars_owned:
-			var b1 := Button.new()
-			b1.text = "اسوق"
-			b1.pressed.connect(_select_car.bind(id))
-			row.add_child(b1)
-		elif not (id in cars_owned):
-			var b2 := Button.new()
-			b2.text = "كاش"
-			b2.pressed.connect(_buy_car.bind(id, false))
-			row.add_child(b2)
-			var b3 := Button.new()
-			b3.text = "قسط"
-			b3.pressed.connect(_buy_car.bind(id, true))
-			row.add_child(b3)
-		gar_vb.add_child(row)
+			if wheel_idx == idx:
+				wheel_idx = -1
+			touches.erase(idx)
+	elif ev is InputEventScreenDrag:
+		var di: int = ev.index
+		if di == wheel_idx:
+			var dp: Vector2 = ev.position
+			var a: float = (dp - wheel_c).angle()
+			wheel_rot = clampf(wrapf(a - wheel_a0, -PI, PI), -WHEEL_LIM, WHEEL_LIM)
+
+func _style_hud() -> void:
+	for ch in get_children():
+		if ch is CanvasLayer:
+			for b in ch.get_children():
+				if b is Button:
+					var t: String = b.text
+					if t == "نهار دائم" or t == "راديو":
+						_skin_btn(b, Color(0.14, 0.17, 0.25), 22)
+					elif t == "بوق":
+						_skin_btn(b, Color(0.8, 0.5, 0.1), 28)
+					elif t.begins_with("ورشة"):
+						_skin_btn(b, Color(0.75, 0.25, 0.2), 30)
+
+func _card_style(bg: Color, border: Color, radius: int, bw: int) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(bw)
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 12
+	sb.content_margin_bottom = 12
+	return sb
+
+func _skin_btn(b: Button, col: Color, fs: int) -> void:
+	b.add_theme_stylebox_override("normal", _card_style(col, col.lightened(0.25), 14, 2))
+	b.add_theme_stylebox_override("hover", _card_style(col.lightened(0.12), col.lightened(0.4), 14, 2))
+	b.add_theme_stylebox_override("pressed", _card_style(col.darkened(0.25), Color(1, 1, 1, 0.8), 14, 3))
+	b.add_theme_stylebox_override("disabled", _card_style(Color(0.2, 0.21, 0.25), Color(0.3, 0.31, 0.36), 14, 2))
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	b.add_theme_font_size_override("font_size", fs)
+	b.add_theme_color_override("font_color", Color(1, 1, 1))
+	b.add_theme_color_override("font_pressed_color", Color(1, 1, 1))
+	b.add_theme_color_override("font_hover_color", Color(1, 1, 1))
+	b.add_theme_color_override("font_disabled_color", Color(0.55, 0.57, 0.62))
+
+func _mk_btn(t: String, col: Color, fs: int) -> Button:
+	var b := Button.new()
+	b.text = t
+	b.custom_minimum_size = Vector2(0, 46)
+	_skin_btn(b, col, fs)
+	return b
+
+func _mk_label(t: String, fs: int, col: Color, al: int) -> Label:
+	var l := Label.new()
+	l.text = t
+	l.add_theme_font_size_override("font_size", fs)
+	l.add_theme_color_override("font_color", col)
+	l.horizontal_alignment = al as HorizontalAlignment
+	return l
+
+func _mk_bar(v: float, col: Color, h: int) -> ProgressBar:
+	var pb := ProgressBar.new()
+	pb.min_value = 0.0
+	pb.max_value = 1.0
+	pb.value = clampf(v, 0.0, 1.0)
+	pb.show_percentage = false
+	pb.custom_minimum_size = Vector2(0, h)
+	var bgs := StyleBoxFlat.new()
+	bgs.bg_color = Color(0.2, 0.22, 0.28)
+	bgs.set_corner_radius_all(h / 2)
+	var fs := StyleBoxFlat.new()
+	fs.bg_color = col
+	fs.set_corner_radius_all(h / 2)
+	pb.add_theme_stylebox_override("background", bgs)
+	pb.add_theme_stylebox_override("fill", fs)
+	return pb
+
+func _stat_row(t: String, v: float, col: Color) -> HBoxContainer:
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 8)
+	var l := _mk_label(t, 16, Color(0.7, 0.75, 0.85), HORIZONTAL_ALIGNMENT_LEFT)
+	l.custom_minimum_size = Vector2(60, 0)
+	hb.add_child(l)
+	var pb := _mk_bar(v, col, 12)
+	pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hb.add_child(pb)
+	return hb
+
+func _build_hub(cl: CanvasLayer) -> void:
+	hub = Control.new()
+	hub.size = Vector2(1280, 720)
+	hub.process_mode = Node.PROCESS_MODE_ALWAYS
+	var bg := ColorRect.new()
+	bg.color = Color(0.045, 0.055, 0.085)
+	bg.size = Vector2(1280, 720)
+	hub.add_child(bg)
+	var top := ColorRect.new()
+	top.color = Color(0.08, 0.1, 0.15)
+	top.size = Vector2(1280, 96)
+	hub.add_child(top)
+	var back := _mk_btn("رجوع للقيادة", Color(0.75, 0.25, 0.2), 24)
+	back.position = Vector2(30, 20)
+	back.size = Vector2(230, 56)
+	back.pressed.connect(_close_hub)
+	hub.add_child(back)
+	hub_wallet = _mk_label("", 22, Color(1.0, 0.85, 0.3), HORIZONTAL_ALIGNMENT_LEFT)
+	hub_wallet.position = Vector2(280, 28)
+	hub.add_child(hub_wallet)
+	var tabs := [["garage", "الجراج"], ["family", "العيلة"], ["ach", "الإنجازات"]]
+	var x := 1250.0
+	for t in tabs:
+		var tb := _mk_btn(t[1], Color(0.16, 0.2, 0.3), 26)
+		tb.size = Vector2(190, 56)
+		x -= 200.0
+		tb.position = Vector2(x, 20)
+		tb.pressed.connect(_hub_set.bind(t[0]))
+		hub.add_child(tb)
+		tab_btns[t[0]] = tb
+	hub_content = Control.new()
+	hub_content.position = Vector2(50, 114)
+	hub_content.size = Vector2(1180, 590)
+	hub.add_child(hub_content)
+	hub.visible = false
+	cl.add_child(hub)
+
+func _open_hub(tab: String) -> void:
+	hub_tab = tab
+	touches.clear()
+	wheel_idx = -1
+	hub.visible = true
+	for c in ctl_nodes:
+		c.visible = false
+	if not OS.get_cmdline_user_args().has("shot"):
+		get_tree().paused = true
+	_hub_refresh()
+
+func _close_hub() -> void:
+	hub.visible = false
+	get_tree().paused = false
+	for c in ctl_nodes:
+		c.visible = true
+
+func _set_car_vis(n: Node, v: bool) -> void:
+	if n is GeometryInstance3D:
+		n.visible = v
+	for c in n.get_children():
+		_set_car_vis(c, v)
+
+func _toggle_cam() -> void:
+	cockpit = not cockpit
+	_set_car_vis(car, not cockpit)
+	dash.visible = cockpit
+	cam.fov = 85.0 if cockpit else 62.0
+
+func _hub_set(t: String) -> void:
+	hub_tab = t
+	_hub_refresh()
+
+func _hub_refresh() -> void:
+	for c in hub_content.get_children():
+		hub_content.remove_child(c)
+		c.queue_free()
+	hub_wallet.text = "%d جنيه · م%d · يوم %d" % [wallet, level, day]
+	for k in tab_btns:
+		_skin_btn(tab_btns[k], Color(0.2, 0.45, 0.85) if k == hub_tab else Color(0.16, 0.2, 0.3), 26)
+	if hub_tab == "garage":
+		_hub_garage()
+	elif hub_tab == "family":
+		_hub_family()
+	else:
+		_hub_ach()
+
+func _preview(id: String) -> SubViewportContainer:
+	var svc := SubViewportContainer.new()
+	svc.custom_minimum_size = Vector2(190, 100)
+	svc.stretch = true
+	var sv := SubViewport.new()
+	sv.own_world_3d = true
+	sv.msaa_3d = Viewport.MSAA_2X
+	sv.render_target_update_mode = SubViewport.UPDATE_ONCE
+	svc.add_child(sv)
+	var we := WorldEnvironment.new()
+	var e := Environment.new()
+	e.background_mode = Environment.BG_COLOR
+	e.background_color = Color(0.17, 0.2, 0.3)
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	e.ambient_light_color = Color(1, 1, 1)
+	e.ambient_light_energy = 0.75
+	we.environment = e
+	sv.add_child(we)
+	var dl := DirectionalLight3D.new()
+	dl.rotation_degrees = Vector3(-38, -35, 0)
+	dl.light_energy = 1.3
+	sv.add_child(dl)
+	var cam3 := Camera3D.new()
+	cam3.fov = 30.0
+	var cpos := Vector3(3.6, 1.7, 4.4)
+	cam3.transform = Transform3D(Basis.looking_at(Vector3(0, 0.7, 0) - cpos, Vector3.UP), cpos)
+	sv.add_child(cam3)
+	cam3.current = true
+	var m := _load_car(id)
+	if m != null:
+		if id == "q_suv":
+			_paint(m)
+		sv.add_child(m)
+	return svc
+
+func _car_card(id: String) -> PanelContainer:
+	var info: Dictionary = CARS[id]
+	var owned: bool = id in cars_owned
+	var active: bool = id == car_id
+	var border := Color(0.25, 0.3, 0.42)
+	if active:
+		border = Color(1.0, 0.8, 0.25)
+	elif owned:
+		border = Color(0.3, 0.8, 0.5)
+	var pc := PanelContainer.new()
+	pc.custom_minimum_size = Vector2(218, 0)
+	pc.add_theme_stylebox_override("panel", _card_style(Color(0.1, 0.12, 0.18), border, 18, 3 if (active or owned) else 2))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	pc.add_child(v)
+	v.add_child(_preview(id))
+	v.add_child(_mk_label(info["name"], 22, Color(1, 1, 1), HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(_stat_row("السرعة", float(info["top"]) * _mult_speed() / 50.0, Color(0.3, 0.7, 1.0)))
+	v.add_child(_stat_row("التسارع", float(info["acc"]) * _mult_acc() / 20.0, Color(1.0, 0.6, 0.25)))
+	if active:
+		v.add_child(_mk_label("بتسوقها دلوقتي", 20, Color(1.0, 0.8, 0.25), HORIZONTAL_ALIGNMENT_CENTER))
+	elif owned:
+		var b := _mk_btn("اسوق", Color(0.85, 0.62, 0.12), 22)
+		b.pressed.connect(_select_car.bind(id))
+		v.add_child(b)
+	else:
+		var price: int = info["price"]
+		v.add_child(_mk_label("%d جنيه" % price, 22, Color(0.5, 1.0, 0.6), HORIZONTAL_ALIGNMENT_CENTER))
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 6)
+		v.add_child(hb)
+		var b1 := _mk_btn("كاش", Color(0.2, 0.62, 0.35), 20)
+		b1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b1.disabled = wallet < price
+		b1.pressed.connect(_buy_car.bind(id, false))
+		hb.add_child(b1)
+		var b2 := _mk_btn("قسط", Color(0.2, 0.45, 0.85), 20)
+		b2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b2.disabled = wallet < int(price * 0.3)
+		b2.pressed.connect(_buy_car.bind(id, true))
+		hb.add_child(b2)
+	return pc
+
+func _up_card(uid: String) -> PanelContainer:
+	var u: Dictionary = UPS[uid]
+	var t: Array = UP_T[uid]
+	var have: bool = ups.has(uid)
+	var pc := PanelContainer.new()
+	pc.custom_minimum_size = Vector2(278, 0)
+	pc.add_theme_stylebox_override("panel", _card_style(Color(0.1, 0.12, 0.18), Color(0.3, 0.8, 0.5) if have else Color(0.25, 0.3, 0.42), 16, 3 if have else 2))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	pc.add_child(v)
+	v.add_child(_mk_label(t[0], 22, Color(1, 1, 1), HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(_mk_label(t[1], 18, Color(0.6, 0.85, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
+	if have:
+		v.add_child(_mk_label("مركّب ✓", 22, Color(0.5, 1.0, 0.6), HORIZONTAL_ALIGNMENT_CENTER))
+	else:
+		var price: int = u["price"]
+		var b := _mk_btn("ركّب  ·  %d جنيه" % price, Color(0.2, 0.62, 0.35), 20)
+		b.disabled = wallet < price
+		b.pressed.connect(_buy_up.bind(uid))
+		v.add_child(b)
+	return pc
+
+func _hub_garage() -> void:
+	var v := VBoxContainer.new()
+	v.size = Vector2(1180, 580)
+	v.add_theme_constant_override("separation", 8)
+	hub_content.add_child(v)
+	v.add_child(_mk_label("السيارات", 26, Color(0.7, 0.8, 1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	v.add_child(row)
+	for id in CAR_ORDER:
+		row.add_child(_car_card(id))
+	v.add_child(_mk_label("التطويرات", 26, Color(0.7, 0.8, 1.0), HORIZONTAL_ALIGNMENT_RIGHT))
+	var urow := HBoxContainer.new()
+	urow.add_theme_constant_override("separation", 12)
+	v.add_child(urow)
 	for uid in UPS:
-		var u: Dictionary = UPS[uid]
-		var ur := HBoxContainer.new()
-		ur.add_theme_constant_override("separation", 8)
-		var ul := Label.new()
-		ul.custom_minimum_size = Vector2(330, 0)
-		ul.add_theme_font_size_override("font_size", 20)
-		ul.modulate = Color(0.6, 0.9, 1.0)
-		ul.text = "%s · %s" % [u["name"], "مركّب" if ups.has(uid) else "%d ج" % u["price"]]
-		ur.add_child(ul)
-		if not ups.has(uid):
-			var ub := Button.new()
-			ub.text = "ركّب"
-			ub.pressed.connect(_buy_up.bind(uid))
-			ur.add_child(ub)
-		gar_vb.add_child(ur)
+		urow.add_child(_up_card(uid))
+
+func _hub_family() -> void:
+	var hb := HBoxContainer.new()
+	hb.size = Vector2(1180, 500)
+	hb.add_theme_constant_override("separation", 16)
+	hub_content.add_child(hb)
+	var avg := 0.0
+	if ratings.size() > 0:
+		for r in ratings:
+			avg += float(r)
+		avg /= float(ratings.size())
+	var mood := "مبسوطين"
+	var mcol := Color(0.4, 0.9, 0.5)
+	if happiness < 30:
+		mood = "زعلانين منك"
+		mcol = Color(1.0, 0.4, 0.35)
+	elif happiness < 60:
+		mood = "مستنيين منك"
+		mcol = Color(1.0, 0.8, 0.3)
+	var c1 := PanelContainer.new()
+	c1.custom_minimum_size = Vector2(570, 0)
+	c1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	c1.add_theme_stylebox_override("panel", _card_style(Color(0.1, 0.12, 0.18), Color(0.3, 0.36, 0.5), 22, 2))
+	hb.add_child(c1)
+	var v1 := VBoxContainer.new()
+	v1.add_theme_constant_override("separation", 12)
+	c1.add_child(v1)
+	v1.add_child(_mk_label("العيلة", 36, Color(1, 1, 1), HORIZONTAL_ALIGNMENT_CENTER))
+	v1.add_child(_mk_label("مراتك وولادك الاتنين", 22, Color(0.7, 0.8, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
+	v1.add_child(_mk_label("السعادة %d%% · %s" % [happiness, mood], 28, mcol, HORIZONTAL_ALIGNMENT_CENTER))
+	v1.add_child(_mk_bar(float(happiness) / 100.0, mcol, 26))
+	var cost := RENT + FOOD
+	var line := "مصاريف كل يوم: إيجار %d + أكل %d" % [RENT, FOOD]
+	if debt_left > 0:
+		line += " + قسط %d" % mini(debt_daily, debt_left)
+		cost += mini(debt_daily, debt_left)
+	v1.add_child(_mk_label(line, 20, Color(0.75, 0.78, 0.85), HORIZONTAL_ALIGNMENT_CENTER))
+	v1.add_child(_mk_label("الإجمالي %d جنيه يومياً" % cost, 22, Color(1.0, 0.8, 0.3), HORIZONTAL_ALIGNMENT_CENTER))
+	var sb1 := _mk_btn("ابعت 200 جنيه للعيلة", Color(0.2, 0.62, 0.35), 24)
+	sb1.custom_minimum_size = Vector2(0, 64)
+	sb1.disabled = wallet < 200
+	sb1.pressed.connect(_send_amt.bind(200))
+	v1.add_child(sb1)
+	var sb2 := _mk_btn("ابعت 500 جنيه للعيلة", Color(0.2, 0.45, 0.85), 24)
+	sb2.custom_minimum_size = Vector2(0, 64)
+	sb2.disabled = wallet < 500
+	sb2.pressed.connect(_send_amt.bind(500))
+	v1.add_child(sb2)
+	var c2 := PanelContainer.new()
+	c2.custom_minimum_size = Vector2(570, 0)
+	c2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	c2.add_theme_stylebox_override("panel", _card_style(Color(0.1, 0.12, 0.18), Color(0.3, 0.36, 0.5), 22, 2))
+	hb.add_child(c2)
+	var v2 := VBoxContainer.new()
+	v2.add_theme_constant_override("separation", 12)
+	c2.add_child(v2)
+	v2.add_child(_mk_label("هدف الشقة", 36, Color(1, 1, 1), HORIZONTAL_ALIGNMENT_CENTER))
+	v2.add_child(_mk_label("%d / %d جنيه" % [maxi(wallet, 0), goal], 30, Color(1.0, 0.85, 0.3), HORIZONTAL_ALIGNMENT_CENTER))
+	v2.add_child(_mk_bar(float(maxi(wallet, 0)) / float(goal), Color(1.0, 0.75, 0.2), 26))
+	v2.add_child(_mk_label("باقي %d جنيه" % maxi(goal - wallet, 0), 22, Color(0.75, 0.78, 0.85), HORIZONTAL_ALIGNMENT_CENTER))
+	v2.add_child(_mk_label("الرحلات: %d" % trips_done, 24, Color(0.7, 0.8, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
+	v2.add_child(_mk_label("متوسط التقييم: %.1f ★" % avg, 24, Color(0.7, 0.8, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
+	v2.add_child(_mk_label("اليوم رقم %d · مستوى %d" % [day, level], 24, Color(0.7, 0.8, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
+	var xpb := _mk_bar(float(xp) / float(level * 60), Color(0.3, 0.7, 1.0), 16)
+	v2.add_child(xpb)
+
+func _ach_progress(k: String) -> float:
+	match k:
+		"t1":
+			return float(trips_done) / 1.0
+		"t10":
+			return float(trips_done) / 10.0
+		"t50":
+			return float(trips_done) / 50.0
+		"s5":
+			return float(streak5) / 5.0
+		"car":
+			return float(cars_owned.size() - 1)
+		"w10k":
+			return float(maxi(wallet, 0)) / 10000.0
+	return 0.0
+
+func _hub_ach() -> void:
+	var g := GridContainer.new()
+	g.columns = 3
+	g.size = Vector2(1180, 500)
+	g.add_theme_constant_override("h_separation", 16)
+	g.add_theme_constant_override("v_separation", 16)
+	hub_content.add_child(g)
+	for k in ACH_NAMES:
+		var done: bool = ach.has(k)
+		var pc := PanelContainer.new()
+		pc.custom_minimum_size = Vector2(376, 150)
+		pc.add_theme_stylebox_override("panel", _card_style(Color(0.1, 0.12, 0.18), Color(1.0, 0.8, 0.25) if done else Color(0.25, 0.3, 0.42), 18, 3 if done else 2))
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 10)
+		pc.add_child(v)
+		v.add_child(_mk_label(ACH_NAMES[k], 26, Color(1, 1, 1), HORIZONTAL_ALIGNMENT_CENTER))
+		if done:
+			v.add_child(_mk_label("تم ✓", 24, Color(1.0, 0.8, 0.25), HORIZONTAL_ALIGNMENT_CENTER))
+		else:
+			v.add_child(_mk_label("لسه", 22, Color(0.6, 0.63, 0.7), HORIZONTAL_ALIGNMENT_CENTER))
+			v.add_child(_mk_bar(_ach_progress(k), Color(0.3, 0.7, 1.0), 14))
+		g.add_child(pc)
 
 func _buy_up(uid: String) -> void:
 	var price: int = UPS[uid]["price"]
@@ -1689,18 +2143,24 @@ func _shot_setup() -> void:
 	xp = 95
 	trips_done = 12
 	fam_panel.visible = false
-	gar_panel.visible = false
 	ach["t1"] = true
 	ach["t10"] = true
-	_toggle_ach()
-	_garage_refresh()
 	_update_fam()
+	var ua := OS.get_cmdline_user_args()
+	if ua.has("cock"):
+		_toggle_cam()
+	if ua.has("hubg"):
+		_open_hub("garage")
+	elif ua.has("hubf"):
+		_open_hub("family")
+	elif ua.has("huba"):
+		_open_hub("ach")
 
 func _physics_process(dt: float) -> void:
 	var l := in_left or Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
 	var r := in_right or Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
-	var g := in_gas or Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)
-	var b := in_brake or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)
+	var g := in_gas or touches.values().has("gas") or Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)
+	var b := in_brake or touches.values().has("brake") or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)
 	if g:
 		speed += accel * dt if speed >= 0.0 else 30.0 * dt
 	elif b:
@@ -1715,16 +2175,30 @@ func _physics_process(dt: float) -> void:
 	speed = clampf(speed, -6.0, top_speed)
 	if broken or fuel <= 0.0:
 		speed = move_toward(speed, 0.0, 20.0 * dt)
-	var target := (1.0 if l else 0.0) - (1.0 if r else 0.0)
-	steer = lerpf(steer, target, 6.0 * dt)
-	yaw += steer * dt * 0.9 * clampf(abs(speed) / 8.0, 0.0, 1.0) * sign(speed)
+	if wheel_idx == -1:
+		wheel_rot = lerpf(wheel_rot, 0.0, 1.0 - exp(-9.0 * dt))
+	var target: float = -wheel_rot / WHEEL_LIM
+	if abs(target) < 0.05:
+		target = 0.0
+	if l:
+		target = 1.0
+	if r:
+		target = -1.0
+	steer = lerpf(steer, target, 1.0 - exp(-12.0 * dt))
+	var rate: float = 1.3 / (1.0 + abs(speed) / 14.0)
+	yaw += steer * dt * rate * clampf(abs(speed) / 4.0, 0.0, 1.0) * sign(speed)
 	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
 	car.position += fwd * speed * dt
 	car.position.x = clampf(car.position.x, -ROAD_W / 2 + 1.2, ROAD_W / 2 - 1.2)
 	car.rotation.y = yaw
-	var cp := car.position - fwd * 7.5 + Vector3(0, 2.8, 0)
-	cam.position = cam.position.lerp(cp, 1.0 - exp(-8.0 * dt))
-	cam.look_at(car.position + fwd * 6.0 + Vector3(0, 1.0, 0))
+	if cockpit:
+		var rt := Vector3(cos(yaw), 0, -sin(yaw))
+		cam.position = car.position - rt * 0.45 + Vector3(0, 1.3, 0) + fwd * 0.3
+		cam.look_at(cam.position + fwd * 10.0 + rt * steer * 1.5 + Vector3(0, -0.15, 0))
+	else:
+		var cp := car.position - fwd * 7.5 + Vector3(0, 2.8, 0)
+		cam.position = cam.position.lerp(cp, 1.0 - exp(-8.0 * dt))
+		cam.look_at(car.position + fwd * 6.0 + Vector3(0, 1.0, 0))
 	hud.text = "%d" % int(abs(speed) * 3.6)
 	_trip(dt)
 	_daynight(dt)
