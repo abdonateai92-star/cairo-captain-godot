@@ -326,7 +326,9 @@ func _env() -> void:
 	env.glow_bloom = 0.05
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.74, 0.82, 0.92)
-	env.fog_density = 0.0016
+	env.fog_density = 0.0026
+	env.fog_sky_affect = 0.6
+	env.fog_aerial_perspective = 0.4
 	env.ssao_enabled = true
 	env.ssao_radius = 2.0
 	env.ssao_intensity = 2.5
@@ -334,8 +336,9 @@ func _env() -> void:
 	env.ssr_enabled = true
 	env.ssr_max_steps = 48
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.2
-	env.adjustment_contrast = 1.1
+	env.adjustment_saturation = 0.95
+	env.adjustment_contrast = 1.12
+	env.adjustment_brightness = 0.97
 	we.environment = env
 	add_child(we)
 	sun = DirectionalLight3D.new()
@@ -438,8 +441,8 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b20"
-const PPL := ["casual_male", "casual2_male", "casual3_male", "suit_male", "worker_male", "casual_female", "casual2_female", "casual3_female", "old_classy_male"]
+const BUILD := "b22"
+const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
 	var ps = load("res://assets/ppl/%s.glb" % nm)
@@ -447,7 +450,7 @@ func _person(nm: String, anim: String) -> Node3D:
 	if ps == null:
 		return n
 	var m: Node3D = ps.instantiate()
-	m.scale = Vector3(0.95, 0.95, 0.95)
+	m.scale = Vector3(1.0, 1.0, 1.0)
 	n.add_child(m)
 	_tint_person(m)
 	var ap := _find_ap(m)
@@ -472,16 +475,12 @@ func _tint_person(n: Node) -> void:
 			if mat is StandardMaterial3D:
 				var nm: String = mat.resource_name
 				var m2 := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-				if nm == "Skin":
+				if nm == "Skin" or nm == "Skin_Darker":
 					m2.albedo_color = skin
-				elif nm == "Shirt":
+				elif nm == "Hair" or nm == "Hair_Brown" or nm == "Hair_Blond":
+					m2.albedo_color = Color(0.06, 0.045, 0.04)
+				elif nm == "White" or nm == "LightBlue" or nm == "Purple" or nm == "Orange" or nm == "Red_Dark":
 					m2.albedo_color = shirt
-				elif nm == "Pants":
-					m2.albedo_color = Color(0.16, 0.17, 0.22)
-				elif nm == "Face":
-					m2.albedo_color = Color(0.12, 0.1, 0.1)
-				elif nm == "Hair":
-					m2.albedo_color = Color(0.08, 0.06, 0.05)
 				mi.set_surface_override_material(i, m2)
 	for c in n.get_children():
 		_tint_person(c)
@@ -716,7 +715,7 @@ func _daynight(dt: float) -> void:
 	if w_eff == 2:
 		fog_c = fog_c.lerp(Color(0.55, 0.58, 0.62), 0.6 * dl + 0.2)
 	env.fog_light_color = fog_c
-	env.fog_density = 0.0016 + (0.005 if w_eff == 1 else (0.022 if w_eff == 2 else 0.0))
+	env.fog_density = 0.0026 + (0.005 if w_eff == 1 else (0.022 if w_eff == 2 else 0.0))
 	env.tonemap_exposure = lerpf(0.85, 1.0, dl)
 	var night := dl < 0.35
 	head_l.visible = night
@@ -859,15 +858,17 @@ func _buildings() -> void:
 	var awn_mats: Array = []
 	for s in _signs:
 		var sm2 := StandardMaterial3D.new()
-		sm2.albedo_color = s[1]
+		var sc: Color = s[1]
+		sm2.albedo_color = Color.from_hsv(sc.h, sc.s * 0.55, sc.v * 0.55)
+		sm2.roughness = 0.6
 		sm2.emission_enabled = true
-		sm2.emission = s[1]
-		sm2.emission_energy_multiplier = 1.6
+		sm2.emission = sm2.albedo_color
+		sm2.emission_energy_multiplier = 0.5
 		sign_mats.append(sm2)
 	for c in _awn_cols:
 		var am2 := StandardMaterial3D.new()
-		am2.albedo_color = c
-		am2.roughness = 0.85
+		am2.albedo_color = Color.from_hsv(c.h, c.s * 0.6, c.v * 0.7)
+		am2.roughness = 0.95
 		awn_mats.append(am2)
 	for side in [-1, 1]:
 		var z := 90.0
@@ -896,7 +897,7 @@ func _buildings() -> void:
 			lab.text = _signs[si][0]
 			lab.font_size = 64
 			lab.pixel_size = 0.010
-			lab.modulate = Color(1, 1, 0.85)
+			lab.modulate = Color(0.95, 0.93, 0.85)
 			lab.position = Vector3(fx - side * 0.25, 3.62, cz)
 			lab.rotation_degrees.y = ry
 			add_child(lab)
@@ -2196,7 +2197,7 @@ func _area(z: float) -> String:
 
 func _mk_pax() -> void:
 	pax_shirt = StandardMaterial3D.new()
-	pax = _person("casual2_male", "Walk")
+	pax = _person("mm_suit", "Walk")
 	pax.visible = false
 	add_child(pax)
 
