@@ -358,6 +358,7 @@ func _ready() -> void:
 	_mk_marker()
 	_ui()
 	_traffic_init()
+	_xp_init()
 	_tl_build()
 	_xt_init()
 	_checkpoints_init()
@@ -516,7 +517,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b33"
+const BUILD := "b34"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
@@ -576,6 +577,61 @@ func _peds_init() -> void:
 		n.position = Vector3(side * (ROAD_W / 2 + 1.6), 0.0, rng.randf_range(-LEN + 40.0, 60.0))
 		add_child(n)
 		peds.append({"n": n, "v": rng.randf_range(0.8, 1.3) * (1.0 if rng.randf() < 0.5 else -1.0), "t": rng.randf() * 6.0})
+
+var xwalk: Array = []
+var xp_busy := false
+
+func _xp_init() -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.93, 0.93, 0.9)
+	mat.roughness = 0.8
+	var i := 0
+	for zc0 in CROSS:
+		var zw: float = float(zc0) + 5.5
+		for k in 9:
+			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.016, zw), mat)
+		for j in 3:
+			var n := _person(PPL[(i * 2 + 1) % PPL.size()], "Walk")
+			var side := 1.0 if j % 2 == 0 else -1.0
+			var sx := side * (ROAD_W / 2 + 1.2)
+			n.position = Vector3(sx, 0.0, zw + (float(j) - 1.0) * 0.9)
+			add_child(n)
+			xwalk.append({"n": n, "sx": sx, "dir": -side, "state": 0, "z": zw})
+			i += 1
+
+func _xp_step(dt: float) -> void:
+	xp_busy = false
+	var ph := fmod(tl_t, 26.0)
+	var red_started := ph >= 15.4
+	for p in xwalk:
+		var n: Node3D = p["n"]
+		var st: int = p["state"]
+		var sx: float = p["sx"]
+		var dirx: float = p["dir"]
+		if st == 0:
+			n.rotation.y = 0.0
+			if red_started and tl_state == 0 and randf() < 0.5 * dt * 3.0:
+				p["state"] = 1
+		elif st == 1:
+			n.position.x += dirx * 1.9 * dt
+			n.rotation.y = PI / 2.0 * dirx
+			xp_busy = xp_busy or abs(n.position.x) < ROAD_W / 2 + 0.5
+			if abs(n.position.x) > ROAD_W / 2 + 1.1 and sign(n.position.x) == sign(dirx):
+				p["state"] = 0
+				p["sx"] = n.position.x
+				p["dir"] = -dirx
+		var dz: float = abs(car.position.z - n.position.z)
+		var dx: float = abs(car.position.x - n.position.x)
+		if int(p["state"]) == 1 and dz < 2.4 and dx < 1.7 and abs(speed) > 2.0:
+			wallet -= 800
+			_crash(14.0)
+			_say("صدمت مشاة! غرامة 800 جنيه")
+			speed *= 0.2
+			p["state"] = 0
+			n.position.x = sx
+			p["sx"] = sx
+			if tl_state != 2:
+				_pol_start()
 
 func _peds_step(dt: float) -> void:
 	for p in peds:
@@ -1780,7 +1836,7 @@ func _tl_step(dt: float) -> void:
 		var n: Node3D = t["n"]
 		for zl0 in tl_lines:
 			var zl: float = zl0
-			if tl_state != 2 and n.position.z > zl - 0.5 and n.position.z < zl + 14.0:
+			if (tl_state != 2 or xp_busy) and n.position.z > zl - 0.5 and n.position.z < zl + 14.0:
 				if not t.has("v0"):
 					t["v0"] = t["v"]
 				t["v"] = 0.0 if n.position.z < zl + 6.0 else float(t["v0"]) * 0.4
@@ -1788,7 +1844,7 @@ func _tl_step(dt: float) -> void:
 			var free := true
 			for zl1 in tl_lines:
 				var zz: float = zl1
-				if tl_state != 2 and n.position.z > zz - 0.5 and n.position.z < zz + 14.0:
+				if (tl_state != 2 or xp_busy) and n.position.z > zz - 0.5 and n.position.z < zz + 14.0:
 					free = false
 			if free:
 				t["v"] = t["v0"]
@@ -3318,6 +3374,13 @@ func _shot_setup() -> void:
 	if ua.has("offer"):
 		_offer()
 		panel.position.y = 20.0
+	if ua.has("xp"):
+		tl_t = 17.0
+		var xi := 0
+		for p in xwalk:
+			p["state"] = 1
+			p["n"].position.x = -4.0 + float(xi) * 2.2
+			xi += 1
 	if ua.has("pol"):
 		_pol_start()
 		if pol != null:
@@ -3344,7 +3407,7 @@ func _shot_setup() -> void:
 		var pp := Vector3(0, 0, c0 + 60.0)
 		var yw := 0.0
 		if ua.has("tl"):
-			pp = Vector3(3.5, 0, c0 + 24.0)
+			pp = Vector3(3.5, 0, c0 + (13.0 if ua.has("xp") else 24.0))
 		elif ua.has("t1"):
 			pp = Vector3(1.0, 0, c0 + 2.0)
 			yw = -0.6
@@ -3456,6 +3519,7 @@ func _physics_process(dt: float) -> void:
 	_daynight(dt)
 	_peds_step(dt)
 	_traffic_step(dt)
+	_xp_step(dt)
 	_tl_step(dt)
 	_pol_step(dt)
 	_xt_step(dt)
