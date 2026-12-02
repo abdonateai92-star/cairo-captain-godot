@@ -103,6 +103,10 @@ var eng_ph := 0.0
 var horn_ph := 0.0
 var horn_t := 0.0
 var door_t := 0.0
+var crash_t := 0.0
+var ach_panel: PanelContainer
+var ach_l: Label
+const ACH_NAMES := {"t1": "أول رحلة", "t10": "10 رحلات", "t50": "50 رحلة", "s5": "5 رحلات بـ 5 نجوم", "car": "أول عربية جديدة", "w10k": "10000 جنيه في المحفظة"}
 var radio_on := false
 var radio_t := 0.0
 var note_i := 0
@@ -946,6 +950,22 @@ func _ui() -> void:
 	horn_b.add_theme_font_size_override("font_size", 28)
 	horn_b.pressed.connect(func(): horn_t = 0.5)
 	cl.add_child(horn_b)
+	var ab := Button.new()
+	ab.text = "الإنجازات"
+	ab.position = Vector2(30, 450)
+	ab.size = Vector2(220, 56)
+	ab.add_theme_font_size_override("font_size", 22)
+	ab.pressed.connect(_toggle_ach)
+	cl.add_child(ab)
+	ach_panel = PanelContainer.new()
+	ach_panel.position = Vector2(270, 90)
+	ach_panel.custom_minimum_size = Vector2(420, 0)
+	ach_panel.add_theme_stylebox_override("panel", fsb)
+	ach_l = Label.new()
+	ach_l.add_theme_font_size_override("font_size", 24)
+	ach_panel.add_child(ach_l)
+	ach_panel.visible = false
+	cl.add_child(ach_panel)
 	var mm := MiniMap.new()
 	mm.main = self
 	mm.position = Vector2(690, 20)
@@ -1098,6 +1118,7 @@ func _traffic_step(dt: float) -> void:
 
 func _crash(rel: float) -> void:
 	var d := clampf(rel * 1.2, 4.0, 40.0)
+	crash_t = 0.35
 	damage += d
 	trip_damage += d
 	_say("حادث! الضرر %d%%" % int(minf(damage, 100.0)))
@@ -1158,6 +1179,16 @@ func _checkpoint_step() -> void:
 				_say("نقطة شرطة! مخالفة سرعة -%d جنيه" % f)
 			else:
 				_say("عدّيت نقطة الشرطة بسلام")
+
+func _toggle_ach() -> void:
+	ach_panel.visible = not ach_panel.visible
+	if ach_panel.visible:
+		fam_panel.visible = false
+		gar_panel.visible = false
+		var t := "الإنجازات (%d/%d)\n" % [ach.size(), ACH_NAMES.size()]
+		for k in ACH_NAMES:
+			t += "%s  %s\n" % ["✓" if ach.has(k) else "○", ACH_NAMES[k]]
+		ach_l.text = t
 
 func _gain_xp(v: int) -> void:
 	xp += v
@@ -1401,6 +1432,8 @@ func _audio_fill() -> void:
 			if horn_ph > 1.0:
 				horn_ph -= 1.0
 			s += sin(horn_ph * TAU) * 0.16 + sin(horn_ph * 1.25 * TAU) * 0.08
+		if crash_t > 0.0:
+			s += (rng.randf() - 0.5) * crash_t * 1.8
 		if door_t > 0.0:
 			s += sin(door_t * 60.0 * TAU) * door_t * 1.6
 		if radio_on:
@@ -1413,6 +1446,7 @@ func _audio_fill() -> void:
 	var dt := float(n) / sr
 	horn_t = maxf(0.0, horn_t - dt)
 	door_t = maxf(0.0, door_t - dt)
+	crash_t = maxf(0.0, crash_t - dt)
 	if radio_on:
 		radio_t -= dt
 		if radio_t <= 0.0:
@@ -1647,6 +1681,9 @@ func _shot_setup() -> void:
 	trips_done = 12
 	fam_panel.visible = false
 	gar_panel.visible = false
+	ach["t1"] = true
+	ach["t10"] = true
+	_toggle_ach()
 	_garage_refresh()
 	_update_fam()
 
