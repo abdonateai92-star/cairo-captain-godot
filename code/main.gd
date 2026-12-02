@@ -171,6 +171,49 @@ var pick_side := 1.0
 var pax_t := 0.0
 const TRAFFIC_MODELS := ["q_taxi", "q_car", "q_car2", "q_sport"]
 
+class WShield extends Control:
+	var main: Node
+	var drops: Array = []
+	var wt := 0.0
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+	func _process(d: float) -> void:
+		visible = main != null and main.cockpit and main.weather == 1
+		if not visible:
+			return
+		wt += d
+		if drops.size() < 90 and randf() < 0.9:
+			drops.append([randf() * 1280.0, randf() * 480.0, 2.0 + randf() * 4.0, 0.0])
+		var ang := _wang()
+		var piv := Vector2(640.0, 720.0)
+		var keep: Array = []
+		for dr in drops:
+			var p := Vector2(float(dr[0]), float(dr[1]))
+			var a := (p - piv).angle()
+			if abs(a - ang) < 0.07 and (p - piv).length() < 640.0:
+				continue
+			dr[3] = float(dr[3]) + d
+			if float(dr[2]) > 4.5:
+				dr[1] = float(dr[1]) + d * 18.0
+			keep.append(dr)
+		drops = keep
+		queue_redraw()
+	func _wang() -> float:
+		var ph := fmod(wt * 1.1, 2.0)
+		var k := ph if ph < 1.0 else 2.0 - ph
+		return lerpf(-2.9, -0.25, k)
+	func _draw() -> void:
+		for dr in drops:
+			var p := Vector2(float(dr[0]), float(dr[1]))
+			var r: float = float(dr[2])
+			draw_circle(p, r, Color(0.8, 0.88, 1.0, 0.28))
+			draw_circle(p + Vector2(-r * 0.3, -r * 0.3), r * 0.35, Color(1, 1, 1, 0.55))
+		var ang := _wang()
+		var piv := Vector2(640.0, 720.0)
+		var tip := piv + Vector2(cos(ang), sin(ang)) * 600.0
+		draw_line(piv, tip, Color(0.03, 0.03, 0.04, 0.95), 7.0)
+		draw_line(piv + (tip - piv) * 0.25, tip, Color(0.12, 0.12, 0.14, 0.95), 4.0)
+
 class MiniMap extends Control:
 	var main: Node
 	func _process(_d: float) -> void:
@@ -473,7 +516,7 @@ func _crosswalks() -> void:
 			_plane(0.6, 3.2, Vector3(-ROAD_W / 2 + 1.0 + float(k) * 1.5, 0.014, zc), m)
 		zc -= 150.0
 
-const BUILD := "b30"
+const BUILD := "b31"
 const PPL := ["mm_casual_2", "mm_casual_hoodie", "mm_suit", "mm_worker", "mm_farmer", "mw_casual", "mm_casual_2", "mw_casual", "mm_casual_hoodie"]
 
 func _person(nm: String, anim: String) -> Node3D:
@@ -740,6 +783,12 @@ func _daynight(dt: float) -> void:
 	skym.sky_horizon_color = skym.sky_horizon_color.lerp(Color(1.0, 0.45, 0.18), dusk * 0.65 * (1.0 if elev > -0.08 else 0.0))
 	skym.ground_horizon_color = Color(0.72, 0.8, 0.88).lerp(Color(0.07, 0.08, 0.14), 1.0 - dl)
 	env.ambient_light_energy = lerpf(0.75, 0.6, dl)
+	var wet: float = 1.0 if weather == 1 else 0.0
+	for rm in road_mats:
+		var rmm: StandardMaterial3D = rm
+		rmm.roughness = lerpf(rmm.roughness, 0.22 if wet > 0.5 else 0.55, 0.02)
+		rmm.metallic_specular = lerpf(rmm.metallic_specular, 1.0 if wet > 0.5 else 0.5, 0.02)
+		rmm.albedo_color = rmm.albedo_color.lerp(Color(0.5, 0.5, 0.55) if wet > 0.5 else Color(0.8, 0.8, 0.82), 0.02)
 	var fog_c: Color = Color(0.74, 0.82, 0.92).lerp(Color(0.1, 0.12, 0.18), 1.0 - dl)
 	var w_eff := weather
 	if day_only and w_eff == 2:
@@ -1001,6 +1050,8 @@ func _in_gap(z: float, pad: float) -> bool:
 			return true
 	return false
 
+var road_mats: Array = []
+
 func _road_mat(w: float, l: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = _tex("res://assets/tex/asphalt_02_diff.jpg")
@@ -1011,6 +1062,7 @@ func _road_mat(w: float, l: float) -> StandardMaterial3D:
 	m.albedo_color = Color(0.8, 0.8, 0.82)
 	m.roughness = 0.55
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	road_mats.append(m)
 	return m
 
 func _row(base: Vector3, along: Vector3, length: float, facing: Vector3, ps: Array, widths: Array) -> void:
@@ -1281,6 +1333,10 @@ func _ui() -> void:
 	ach_panel.add_child(ach_l)
 	ach_panel.visible = false
 	cl.add_child(ach_panel)
+	var ws := WShield.new()
+	ws.main = self
+	ws.size = Vector2(1280, 720)
+	cl.add_child(ws)
 	var mm := MiniMap.new()
 	mm.main = self
 	mm.position = Vector2(690, 20)
@@ -1782,7 +1838,14 @@ func _traffic_step(dt: float) -> void:
 	for t in traffic:
 		var n: Node3D = t["n"]
 		var dir := 1.0 if t["on"] else -1.0
-		n.position.z += dir * t["v"] * dt
+		var slow := 1.0
+		for u in traffic:
+			if u["n"] == n or u["on"] != t["on"] or u["lane"] != t["lane"]:
+				continue
+			var ahead: float = (u["n"].position.z - n.position.z) * dir
+			if ahead > 0.0 and ahead < 16.0:
+				slow = minf(slow, clampf((ahead - 7.0) / 9.0, 0.0, 1.0))
+		n.position.z += dir * t["v"] * slow * dt
 		# recycle
 		if (not t["on"]) and n.position.z > cz + 70.0:
 			n.position.z = cz - rng.randf_range(250.0, 330.0)
